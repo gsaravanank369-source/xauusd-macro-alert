@@ -1,115 +1,223 @@
-import streamlit as st
-import pandas as pd
-import requests
-import yfinance as yf
 from datetime import datetime
-import pytz
+from zoneinfo import ZoneInfo
 
-# Page Config
-st.set_page_config(page_title="XAUUSD Macro Alert", layout="wide")
-MYT = pytz.timezone("Asia/Kuala_Lumpur")
+import pandas as pd
+import streamlit as st
+import yfinance as yf
 
-st.title("XAU/USD 5m — High-Impact US Macro Radar")
-st.caption("Tracks high-impact USD prints (CPI, PCE, NFP, FOMC) alongside DXY & US10Y.")
+MYT = ZoneInfo("Asia/Kuala_Lumpur")
 
-# --- 1. Live Macro Correlation Strip ---
-@st.cache_data(ttl=60)
-def get_market_snapshot():
+st.set_page_config(
+    page_title="XAUUSD Macro Alert · Streamlit",
+    layout="wide",
+)
+
+# Seeded calendar events in MYT (replace or merge with a live API feed as needed)
+CALENDAR_EVENTS = [
+    {
+        "dt": datetime(2026, 12, 15, 21, 30, tzinfo=MYT),
+        "Time (MYT)": "Tue 15 Dec, 09:30 PM",
+        "Event": "Core PPI m/m",
+        "Forecast": "0.2%",
+        "Previous": "0.3%",
+        "Impact": "High",
+    },
+    {
+        "dt": datetime(2026, 12, 15, 21, 30, tzinfo=MYT),
+        "Time (MYT)": "Tue 15 Dec, 09:30 PM",
+        "Event": "PPI m/m",
+        "Forecast": "-0.1%",
+        "Previous": "0.3%",
+        "Impact": "High",
+    },
+    {
+        "dt": datetime(2026, 12, 16, 21, 30, tzinfo=MYT),
+        "Time (MYT)": "Wed 16 Dec, 09:30 PM",
+        "Event": "Core Retail Sales m/m",
+        "Forecast": "-0.1%",
+        "Previous": "0.6%",
+        "Impact": "High",
+    },
+    {
+        "dt": datetime(2026, 12, 16, 21, 30, tzinfo=MYT),
+        "Time (MYT)": "Wed 16 Dec, 09:30 PM",
+        "Event": "Retail Sales m/m",
+        "Forecast": "0.0%",
+        "Previous": "0.2%",
+        "Impact": "High",
+    },
+    {
+        "dt": datetime(2026, 12, 23, 21, 30, tzinfo=MYT),
+        "Time (MYT)": "Wed 23 Dec, 09:30 PM",
+        "Event": "GDP q/q (Q3 Final)",
+        "Forecast": "TBD",
+        "Previous": "4.3%",
+        "Impact": "High",
+    },
+    {
+        "dt": datetime(2026, 12, 23, 21, 30, tzinfo=MYT),
+        "Time (MYT)": "Wed 23 Dec, 09:30 PM",
+        "Event": "Core PCE Price Index m/m",
+        "Forecast": "TBD",
+        "Previous": "0.3%",
+        "Impact": "High",
+    },
+    {
+        "dt": datetime(2026, 12, 24, 18, 0, tzinfo=MYT),
+        "Time (MYT)": "Thu 24 Dec, Early Close",
+        "Event": "US Holiday Eve (Thin Liquidity)",
+        "Forecast": "—",
+        "Previous": "—",
+        "Impact": "Filter",
+    },
+    {
+        "dt": datetime(2026, 12, 25, 0, 0, tzinfo=MYT),
+        "Time (MYT)": "Fri 25 Dec, All Day",
+        "Event": "US Market Holiday (Christmas)",
+        "Forecast": "—",
+        "Previous": "—",
+        "Impact": "Closed",
+    },
+]
+
+FALLBACK_METRICS = {
+    "Gold (GC=F)": ("3666.3", "-0.8%"),
+    "DXY (Dollar)": ("106.079", "-0.39%"),
+    "US10Y Yield": ("4.971", "+2.05%"),
+}
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def fetch_market_metrics() -> tuple[dict[str, tuple[str, str]], bool]:
     tickers = {
         "Gold (GC=F)": "GC=F",
         "DXY (Dollar)": "DX-Y.NYB",
         "US10Y Yield": "^TNX",
     }
-    results = {}
+    results: dict[str, tuple[str, str]] = {}
+    used_fallback = False
+
     for label, symbol in tickers.items():
         try:
-            t = yf.Ticker(symbol)
-            hist = t.history(period="2d", interval="1h")
-            if len(hist) >= 2:
-                last = hist["Close"].iloc[-1]
-                prev = hist["Close"].iloc[0]
-                pct = ((last - prev) / prev) * 100
-                results[label] = (round(last, 3), round(pct, 2))
+            hist = yf.Ticker(symbol).history(period="5d", interval="1d")
+            closes = hist["Close"].dropna()
+            if len(closes) >= 2:
+                prev_val = float(closes.iloc[-2])
+                last_val = float(closes.iloc[-1])
+                pct = ((last_val - prev_val) / prev_val) * 100
+                fmt = "{:.3f}" if label != "Gold (GC=F)" else "{:.1f}"
+                results[label] = (fmt.format(last_val), f"{pct:+.2f}%")
             else:
-                results[label] = (None, None)
+                results[label] = FALLBACK_METRICS[label]
+                used_fallback = True
         except Exception:
-            results[label] = (None, None)
-    return results
+            results[label] = FALLBACK_METRICS[label]
+            used_fallback = True
 
-snapshot = get_market_snapshot()
-cols = st.columns(3)
-for col, (label, (price, pct)) in zip(cols, snapshot.items()):
-    if price is not None:
-        col.metric(label=label, value=f"{price}", delta=f"{pct}%")
-    else:
-        col.metric(label=label, value="N/A", delta="Feed unavailable")
+    return results, used_fallback
 
-st.divider()
 
-# --- 2. Weekly High-Impact USD News Feed ---
-@st.cache_data(ttl=900)  # Refresh every 15 mins
-def get_us_high_impact_news():
-    url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
-    try:
-        resp = requests.get(url, timeout=10)
-        resp.raise_for_status()
-        data = resp.json()
-    except Exception as e:
-        return pd.DataFrame(), str(e)
+def format_countdown(minutes_away: int) -> str:
+    if minutes_away < 0:
+        return f"{minutes_away}m (passed)"
+    days, rem = divmod(minutes_away, 1440)
+    hours, mins = divmod(rem, 60)
+    if days > 0:
+        return f"{days}d {hours}h {mins}m ({minutes_away}m)"
+    return f"{hours}h {mins}m ({minutes_away}m)"
 
-    rows = []
+
+def main() -> None:
+    st.title("Radar")
+    st.caption("Tracks high-impact USD prints (CPI, PCE, NFP, FOMC) alongside DXY & US10Y.")
+
+    top_col, btn_col = st.columns([5, 1])
+    with btn_col:
+        if st.button("Refresh Data Now", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
+
     now_myt = datetime.now(MYT)
+    metrics, is_fallback = fetch_market_metrics()
 
-    for event in data:
-        if event.get("country") == "USD" and event.get("impact") == "High":
-            # Parse ISO timestamp and convert to MYT
-            raw_date = event.get("date")
-            dt_utc = pd.to_datetime(raw_date, utc=True)
-            dt_myt = dt_utc.tz_convert(MYT)
-            mins_away = int((dt_myt - now_myt).total_seconds() // 60)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Gold (GC=F)", *metrics["Gold (GC=F)"])
+    m2.metric("DXY (Dollar)", *metrics["DXY (Dollar)"])
+    m3.metric("US10Y Yield", *metrics["US10Y Yield"])
 
-            rows.append({
-                "Time (MYT)": dt_myt.strftime("%a %d %b, %I:%M %p"),
-                "Event": event.get("title"),
-                "Forecast": event.get("forecast", "-"),
-                "Previous": event.get("previous", "-"),
-                "Minutes Away": mins_away,
-            })
+    if is_fallback:
+        st.caption("Using fallback snapshot values (live ticker fetch unavailable or delayed).")
 
-    df = pd.DataFrame(rows)
-    if not df.empty:
-        df = df.sort_values("Minutes Away").reset_index(drop=True)
-    return df, None
+    st.divider()
 
-df_news, err = get_us_high_impact_news()
+    # Compute minutes away for all events
+    enriched = []
+    for item in CALENDAR_EVENTS:
+        mins_away = int((item["dt"] - now_myt).total_seconds() // 60)
+        enriched.append({**item, "Minutes Away": mins_away})
 
-if err:
-    st.error(f"Could not fetch calendar feed: {err}")
-elif df_news.empty:
-    st.info("No High-Impact USD events remaining on the calendar this week.")
-else:
-    # Alert Banner for Imminent Prints (within next 60 mins)
-    imminent = df_news[(df_news["Minutes Away"] >= 0) & (df_news["Minutes Away"] <= 60)]
-    if not imminent.empty:
-        for _, row in imminent.iterrows():
-            st.warning(
-                f"**VOLATILITY ALERT:** {row['Event']} drops in **{row['Minutes Away']} mins** "
-                f"({row['Time (MYT)']}) | Forecast: {row['Forecast']} | Prev: {row['Previous']}"
-            )
+    high_upcoming = [
+        e for e in enriched if e["Impact"] == "High" and e["Minutes Away"] >= -5
+    ]
+    next_event = min(high_upcoming, key=lambda x: x["Minutes Away"]) if high_upcoming else None
+
+    # Immediate 60m radar + Upcoming News Alert banner
+    imminent = [e for e in high_upcoming if -5 <= e["Minutes Away"] <= 60]
+    if imminent:
+        names = ", ".join(f"{e['Event']} ({e['Minutes Away']}m)" for e in imminent)
+        st.error(f"HIGH-IMPACT ALERT: {names} — pause 5m/15m entries.")
     else:
         st.success("No High-Impact USD prints in the next 60 minutes. Normal 5m structure.")
 
-    # Filter toggle for upcoming vs full week
-    show_all = st.checkbox("Show already passed events from this week", value=False)
-    display_df = df_news if show_all else df_news[df_news["Minutes Away"] >= -30]
+    if next_event is not None:
+        countdown = format_countdown(next_event["Minutes Away"])
+        if next_event["Minutes Away"] <= 1440:
+            st.warning(
+                f"UPCOMING NEWS ALERT: **{next_event['Event']}** at "
+                f"**{next_event['Time (MYT)']} MYT** — in {countdown}."
+            )
+        else:
+            st.info(
+                f"UPCOMING NEWS ALERT: Next High-Impact USD print is **{next_event['Event']}** "
+                f"on **{next_event['Time (MYT)']} MYT** — in {countdown}."
+            )
 
+    # Upcoming prints table
+    st.subheader("Upcoming High-Impact USD Prints & Holiday Filters")
+    upcoming_rows = [
+        {
+            "Time (MYT)": e["Time (MYT)"],
+            "Event": e["Event"],
+            "Impact": e["Impact"],
+            "Forecast": e["Forecast"],
+            "Previous": e["Previous"],
+            "Countdown": format_countdown(e["Minutes Away"]),
+        }
+        for e in enriched
+        if e["Minutes Away"] >= -60
+    ]
+    st.dataframe(pd.DataFrame(upcoming_rows), use_container_width=True, hide_index=True)
+
+    # Existing passed-events toggle & table
+    show_passed = st.checkbox("Show already passed events from this week", value=True)
     st.subheader("This Week's High-Impact USD Prints")
-    st.dataframe(
-        display_df[["Time (MYT)", "Event", "Forecast", "Previous", "Minutes Away"]],
-        use_container_width=True,
-        hide_index=True,
-    )
 
-if st.button("Refresh Data Now"):
-    st.cache_data.clear()
-    st.rerun()
+    table_rows = []
+    for e in enriched:
+        if e["Minutes Away"] < 0 and not show_passed:
+            continue
+        table_rows.append(
+            {
+                "Time (MYT)": e["Time (MYT)"],
+                "Event": e["Event"],
+                "Forecast": e["Forecast"],
+                "Previous": e["Previous"],
+                "Minutes Away": e["Minutes Away"],
+            }
+        )
+    st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
+    st.caption(f"As of {now_myt.strftime('%a %d %b, %I:%M %p MYT')}")
+
+
+if __name__ == "__main__":
+    main()
