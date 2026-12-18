@@ -2,6 +2,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 
@@ -12,7 +13,6 @@ st.set_page_config(
     layout="wide",
 )
 
-# Seeded calendar events in MYT (replace or merge with a live API feed as needed)
 CALENDAR_EVENTS = [
     {
         "dt": datetime(2026, 12, 15, 21, 30, tzinfo=MYT),
@@ -81,26 +81,49 @@ CALENDAR_EVENTS = [
 ]
 
 FALLBACK_METRICS = {
-    "Gold (GC=F)": ("3666.3", "-0.8%"),
-    "DXY (Dollar)": ("106.079", "-0.39%"),
-    "US10Y Yield": ("4.971", "+2.05%"),
+    "Gold (GC=F)": ("3666.1", "-1.83%"),
+    "DXY (Dollar)": ("106.044", "-0.01%"),
+    "US10Y Yield": ("4.971", "+1.55%"),
+}
+
+TICKER_MAP = {
+    "Gold (GC=F)": "GC=F",
+    "DXY (Dollar)": "DX-Y.NYB",
+    "US10Y Yield": "^TNX",
+}
+
+TIMEFRAME_MAP = {
+    "15m (5d)": ("5d", "15m"),
+    "1h (1mo)": ("1mo", "1h"),
+    "1d (3mo)": ("3mo", "1d"),
 }
 
 
 @st.cache_data(ttl=60, show_spinner=False)
+def fetch_ohlc(symbol: str, period: str, interval: str) -> pd.DataFrame:
+    df = yf.Ticker(symbol).history(period=period, interval=interval)
+    if df is None or df.empty:
+        return pd.DataFrame()
+    required = ["Open", "High", "Low", "Close"]
+    if not all(col in df.columns for col in required):
+        return pd.DataFrame()
+    df = df.dropna(subset=required).copy()
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC").tz_convert(MYT)
+    else:
+        df.index = df.index.tz_convert(MYT)
+    return df
+
+
+@st.cache_data(ttl=60, show_spinner=False)
 def fetch_market_metrics() -> tuple[dict[str, tuple[str, str]], bool]:
-    tickers = {
-        "Gold (GC=F)": "GC=F",
-        "DXY (Dollar)": "DX-Y.NYB",
-        "US10Y Yield": "^TNX",
-    }
     results: dict[str, tuple[str, str]] = {}
     used_fallback = False
 
-    for label, symbol in tickers.items():
+    for label, symbol in TICKER_MAP.items():
         try:
-            hist = yf.Ticker(symbol).history(period="5d", interval="1d")
-            closes = hist["Close"].dropna()
+            hist = fetch_ohlc(symbol, "5d", "1d")
+            closes = hist["Close"].dropna() if not hist.empty else pd.Series(dtype=float)
             if len(closes) >= 2:
                 prev_val = float(closes.iloc[-2])
                 last_val = float(closes.iloc[-1])
@@ -117,6 +140,29 @@ def fetch_market_metrics() -> tuple[dict[str, tuple[str, str]], bool]:
     return results, used_fallback
 
 
+def build_candlestick_chart(title: str, df: pd.DataFrame) -> go.Figure:
+    fig = go.Figure(
+        data=[
+            go.Candlestick(
+                x=df.index,
+                open=df["Open"],
+                high=df["High"],
+                low=df["Low"],
+                close=df["Close"],
+                name=title,
+            )
+        ]
+    )
+    fig.update_layout(
+        title=title,
+        height=380,
+        margin=dict(l=10, r=10, t=40, b=10),
+        xaxis_rangeslider_visible=False,
+        template="plotly_dark",
+    )
+    return fig
+
+
 def format_countdown(minutes_away: int) -> str:
     if minutes_away < 0:
         return f"{minutes_away}m (passed)"
@@ -131,12 +177,16 @@ def main() -> None:
     st.title("Radar")
     st.caption("Tracks high-impact USD prints (CPI, PCE, NFP, FOMC) alongside DXY & US10Y.")
 
-    top_col, btn_col = st.columns([5, 1])
+    top_col, tf_col, btn_col = st.columns([4, 1.5, 1.2])
+    with tf_col:
+        tf_label = st.selectbox("Chart Timeframe", list(TIMEFRAME_MAP.keys()), index=0)
     with btn_col:
+        st.write("")
         if st.button("Refresh Data Now", use_container_width=True):
             st.cache_data.clear()
             st.rerun()
 
+    period, interval = TIMEFRAME_MAP[tf_label]
     now_myt = datetime.now(MYT)
     metrics, is_fallback = fetch_market_metrics()
 
@@ -146,11 +196,22 @@ def main() -> None:
     m3.metric("US10Y Yield", *metrics["US10Y Yield"])
 
     if is_fallback:
-        st.caption("Using fallback snapshot values (live ticker fetch unavailable or delayed).")
+        st.caption("Using fallback snapshot values where live ticker fetch was delayed or unavailable.")
+
+    # Side-by-side candlestick charts
+    st.subheader("Side-by-Side Candlestick Charts (MYT)")
+    c1, c2, c3 = st.columns(3)
+    for col, label in zip([c1, c2, c3], ["Gold (GC=F)", "DXY (Dollar)", "US10Y Yield"]):
+        symbol = TICKER_MAP[label]
+        ohlc = fetch_ohlc(symbol, period, interval)
+        with col:
+            if ohlc.empty:
+                st.warning(f"No OHLC data for {label} ({symbol}).")
+            else:
+                st.plotly_chart(build_candlestick_chart(label, ohlc), use_container_width=True)
 
     st.divider()
 
-    # Compute minutes away for all events
     enriched = []
     for item in CALENDAR_EVENTS:
         mins_away = int((item["dt"] - now_myt).total_seconds() // 60)
@@ -161,7 +222,6 @@ def main() -> None:
     ]
     next_event = min(high_upcoming, key=lambda x: x["Minutes Away"]) if high_upcoming else None
 
-    # Immediate 60m radar + Upcoming News Alert banner
     imminent = [e for e in high_upcoming if -5 <= e["Minutes Away"] <= 60]
     if imminent:
         names = ", ".join(f"{e['Event']} ({e['Minutes Away']}m)" for e in imminent)
@@ -182,7 +242,6 @@ def main() -> None:
                 f"on **{next_event['Time (MYT)']} MYT** — in {countdown}."
             )
 
-    # Upcoming prints table
     st.subheader("Upcoming High-Impact USD Prints & Holiday Filters")
     upcoming_rows = [
         {
@@ -198,7 +257,6 @@ def main() -> None:
     ]
     st.dataframe(pd.DataFrame(upcoming_rows), use_container_width=True, hide_index=True)
 
-    # Existing passed-events toggle & table
     show_passed = st.checkbox("Show already passed events from this week", value=True)
     st.subheader("This Week's High-Impact USD Prints")
 
