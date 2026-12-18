@@ -17,7 +17,7 @@ CALENDAR_EVENTS = [
     {
         "dt": datetime(2026, 12, 15, 21, 30, tzinfo=MYT),
         "Time (MYT)": "Tue 15 Dec, 09:30 PM",
-        "Event": "Core PPI m/m",
+        "Event": "Core PPI m/m (seeded)",
         "Forecast": "0.2%",
         "Previous": "0.3%",
         "Impact": "High",
@@ -25,7 +25,7 @@ CALENDAR_EVENTS = [
     {
         "dt": datetime(2026, 12, 15, 21, 30, tzinfo=MYT),
         "Time (MYT)": "Tue 15 Dec, 09:30 PM",
-        "Event": "PPI m/m",
+        "Event": "PPI m/m (seeded)",
         "Forecast": "-0.1%",
         "Previous": "0.3%",
         "Impact": "High",
@@ -33,7 +33,7 @@ CALENDAR_EVENTS = [
     {
         "dt": datetime(2026, 12, 16, 21, 30, tzinfo=MYT),
         "Time (MYT)": "Wed 16 Dec, 09:30 PM",
-        "Event": "Core Retail Sales m/m",
+        "Event": "Core Retail Sales m/m (seeded)",
         "Forecast": "-0.1%",
         "Previous": "0.6%",
         "Impact": "High",
@@ -41,7 +41,7 @@ CALENDAR_EVENTS = [
     {
         "dt": datetime(2026, 12, 16, 21, 30, tzinfo=MYT),
         "Time (MYT)": "Wed 16 Dec, 09:30 PM",
-        "Event": "Retail Sales m/m",
+        "Event": "Retail Sales m/m (seeded)",
         "Forecast": "0.0%",
         "Previous": "0.2%",
         "Impact": "High",
@@ -58,8 +58,8 @@ CALENDAR_EVENTS = [
         "dt": datetime(2026, 12, 23, 21, 30, tzinfo=MYT),
         "Time (MYT)": "Wed 23 Dec, 09:30 PM",
         "Event": "Core PCE Price Index m/m",
-        "Forecast": "TBD",
-        "Previous": "0.3%",
+        "Forecast": "~0.2%–0.26% (est.)",
+        "Previous": "0.3% (Oct)",
         "Impact": "High",
     },
     {
@@ -81,8 +81,8 @@ CALENDAR_EVENTS = [
 ]
 
 FALLBACK_METRICS = {
-    "Gold (GC=F)": ("3666.1", "-1.83%"),
-    "DXY (Dollar)": ("106.044", "-0.01%"),
+    "Gold (GC=F)": ("3670.3", "-1.72%"),
+    "DXY (Dollar)": ("106.040", "-0.01%"),
     "US10Y Yield": ("4.971", "+1.55%"),
 }
 
@@ -177,12 +177,12 @@ def main() -> None:
     st.title("Radar")
     st.caption("Tracks high-impact USD prints (CPI, PCE, NFP, FOMC) alongside DXY & US10Y.")
 
-    top_col, tf_col, btn_col = st.columns([4, 1.5, 1.2])
+    _, tf_col, btn_col = st.columns([4, 1.5, 1.2])
     with tf_col:
         tf_label = st.selectbox("Chart Timeframe", list(TIMEFRAME_MAP.keys()), index=0)
     with btn_col:
         st.write("")
-        if st.button("Refresh Data Now", use_container_width=True):
+        if st.button("Refresh Data Now", width="stretch"):
             st.cache_data.clear()
             st.rerun()
 
@@ -198,7 +198,6 @@ def main() -> None:
     if is_fallback:
         st.caption("Using fallback snapshot values where live ticker fetch was delayed or unavailable.")
 
-    # Side-by-side candlestick charts
     st.subheader("Side-by-Side Candlestick Charts (MYT)")
     c1, c2, c3 = st.columns(3)
     for col, label in zip([c1, c2, c3], ["Gold (GC=F)", "DXY (Dollar)", "US10Y Yield"]):
@@ -208,7 +207,11 @@ def main() -> None:
             if ohlc.empty:
                 st.warning(f"No OHLC data for {label} ({symbol}).")
             else:
-                st.plotly_chart(build_candlestick_chart(label, ohlc), use_container_width=True)
+                st.plotly_chart(
+                    build_candlestick_chart(label, ohlc),
+                    width="stretch",
+                    key=f"chart_{symbol}",
+                )
 
     st.divider()
 
@@ -255,7 +258,7 @@ def main() -> None:
         for e in enriched
         if e["Minutes Away"] >= -60
     ]
-    st.dataframe(pd.DataFrame(upcoming_rows), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(upcoming_rows), width="stretch", hide_index=True)
 
     show_passed = st.checkbox("Show already passed events from this week", value=True)
     st.subheader("This Week's High-Impact USD Prints")
@@ -270,10 +273,10 @@ def main() -> None:
                 "Event": e["Event"],
                 "Forecast": e["Forecast"],
                 "Previous": e["Previous"],
-                "Minutes Away": e["Minutes Away"],
+                "Countdown": format_countdown(e["Minutes Away"]),
             }
         )
-    st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(table_rows), width="stretch", hide_index=True)
     st.caption(f"As of {now_myt.strftime('%a %d %b, %I:%M %p MYT')}")
 
 
