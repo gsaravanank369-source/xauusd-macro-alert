@@ -1,405 +1,393 @@
-from datetime import datetime, time, timedelta
-import time as pytime
+"""XAUUSD intraday desk HUD (MYT). Run: streamlit run app.py"""
+import html, re, time as pytime
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, time
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+import pytz, requests, streamlit as st, yfinance as yf
 from plotly.subplots import make_subplots
-import pytz
-import requests
-import streamlit as st
-import yfinance as yf
 
-MYT = pytz.timezone("Asia/Kuala_Lumpur")
-LONDON_TZ = pytz.timezone("Europe/London")
-NY_TZ = pytz.timezone("America/New_York")
+st.set_page_config(page_title="XAUUSD Desk", page_icon="⚜️", layout="wide", initial_sidebar_state="collapsed")
 
-AUTO_REFRESH_SECONDS = 300  # 5 minutes
+MYT, UTC, NY = pytz.timezone("Asia/Kuala_Lumpur"), pytz.UTC, pytz.timezone("America/New_York")
+GOLD, CYAN, UP, DOWN, MUTE = "#F2C66D", "#62E6FF", "#3EF0B0", "#FF5C7A", "#7F8AA8"
+WEIGHTS = {"4h": 0.5, "1h": 2.0, "30m": 2.0, "15m": 2.0, "5m": 2.0}
+LABEL = {"4h": "H4", "1h": "H1", "30m": "M30", "15m": "M15", "5m": "M5"}
+MINUTES = {"4h": 240, "1h": 60, "30m": 30, "15m": 15, "5m": 5}
+EMAS = [9, 20, 33, 50, 100, 200]
+EMA_COLORS = [CYAN, GOLD, "#B69CFF", "#4C8DFF", "#FF9F5A", "#FFFFFF"]
+UA = {"User-Agent": "Mozilla/5.0"}
+REFRESH = 300
 
-st.set_page_config(page_title="XAUUSD // QUANT DESK · MTF", layout="wide")
-
-st.markdown(
-    """
-    <style>
-      @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;700&display=swap');
-      :root {
-        --bg-0: #05080f;
-        --bg-1: rgba(11, 18, 32, 0.88);
-        --line: rgba(56, 189, 248, 0.24);
-        --cyan: #22d3ee;
-      }
-      .stApp {
-        background:
-          radial-gradient(circle at 12% 0%, rgba(34, 211, 238, 0.13), transparent 36%),
-          radial-gradient(circle at 88% 8%, rgba(251, 191, 36, 0.09), transparent 34%),
-          linear-gradient(180deg, #05080f 0%, #070c17 100%);
-        color: #e2e8f0;
-        font-family: 'Space Grotesk', sans-serif;
-      }
-      .block-container {padding-top: 0.65rem; padding-bottom: 1rem; max-width: 99%;}
-      .desk-hud {
-        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.7rem;
-        padding: 0.55rem 0.95rem; margin-bottom: 0.55rem;
-        background: var(--bg-1); border: 1px solid var(--line); border-left: 3px solid var(--cyan);
-        border-radius: 10px;
-      }
-      .hud-title {font-family: 'JetBrains Mono', monospace; font-size: 0.98rem; font-weight: 700; letter-spacing: 0.08em;}
-      .hud-sub {font-family: 'JetBrains Mono', monospace; font-size: 0.73rem; color: #94a3b8;}
-      .hud-pill {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; font-weight: 600;
-        padding: 0.22rem 0.58rem; border-radius: 999px; border: 1px solid rgba(34, 211, 238, 0.4);
-        background: rgba(15, 23, 42, 0.92); color: #22d3ee;
-      }
-      .hud-pill.bull {color: #34d399; border-color: rgba(16, 185, 129, 0.5);}
-      .hud-pill.bear {color: #fb7185; border-color: rgba(244, 63, 94, 0.5);}
-      .hud-pill.wait {color: #fcd34d; border-color: rgba(251, 191, 36, 0.5);}
-      div[data-testid="stMetric"] {
-        background: var(--bg-1); border: 1px solid var(--line); border-radius: 10px; padding: 0.4rem 0.65rem;
-      }
-      div[data-testid="stMetricLabel"] {font-family: 'JetBrains Mono', monospace; font-size: 0.68rem; color: #94a3b8;}
-      div[data-testid="stMetricValue"] {font-family: 'JetBrains Mono', monospace; font-size: 1.2rem; font-weight: 700;}
-      .stButton button {
-        background: linear-gradient(90deg, rgba(8, 145, 178, 0.35), rgba(37, 99, 235, 0.35));
-        border: 1px solid rgba(34, 211, 238, 0.5); color: #ecfeff;
-        font-family: 'JetBrains Mono', monospace; font-weight: 600; border-radius: 8px;
-      }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-EMA_PERIODS = (9, 20, 33, 50, 100, 200)
-
-# Weights: H4 0.5% · H1 2% · M30 2% · M15 2% · M5 2% (normalized for score; 1% max account risk cap)
-MTF_SPECS = [
-    ("4h", "2y", "1h", 0.005, 0.10),
-    ("1h", "3mo", "1h", 0.020, 0.25),
-    ("30m", "1mo", "30m", 0.020, 0.20),
-    ("15m", "1mo", "15m", 0.020, 0.25),
-    ("5m", "5d", "5m", 0.020, 0.20),
-]
-
-RSS_FEEDS = [
-    "https://feeds.content.dowjones.io/public/rss/mw_marketpulse",
-    "https://www.fxstreet.com/rss/news",
-]
-FALLBACK_HEADLINES = [
-    {"Source": "Desk", "Headline": "Gold hovering below $3,700 ahead of PCE (unconfirmed context)."},
-    {"Source": "Desk", "Headline": "Firm USD / Fed rate-path pricing remains downside risk on hot prints."},
-]
-CALENDAR_EVENTS = [
-    {"dt": MYT.localize(datetime(2026, 12, 23, 21, 30)), "Event": "GDP q/q (Q3 Final)", "Impact": "High", "Fcst": "TBD", "Prev": "4.3%"},
-    {"dt": MYT.localize(datetime(2026, 12, 23, 21, 30)), "Event": "Core PCE m/m", "Impact": "High", "Fcst": "~0.2–0.26%", "Prev": "0.3%"},
-    {"dt": MYT.localize(datetime(2026, 12, 24, 18, 0)), "Event": "US Early Close", "Impact": "Filter", "Fcst": "—", "Prev": "—"},
-    {"dt": MYT.localize(datetime(2026, 12, 25, 0, 0)), "Event": "Christmas Holiday", "Impact": "Closed", "Fcst": "—", "Prev": "—"},
-]
+st.markdown("""<style>
+@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Manrope:wght@400;600;800&display=swap');
+.stApp{background:radial-gradient(900px 420px at 8% -5%,#2b21104d,transparent),radial-gradient(900px 500px at 100% 0,#0b3a5266,transparent),linear-gradient(#ffffff05 1px,transparent 1px) 0 0/100% 34px,#05060B;color:#E8ECF8;font-family:Manrope,sans-serif}
+.block-container{padding:2.6rem 1rem 1rem;max-width:1500px}header[data-testid="stHeader"]{background:transparent}
+.glass{background:linear-gradient(145deg,#ffffff0f,#ffffff04);border:1px solid #ffffff17;border-radius:14px;backdrop-filter:blur(16px);box-shadow:inset 0 1px #ffffff1c,0 12px 34px #0008;padding:10px 14px;margin-bottom:8px}
+.hud{display:flex;gap:16px;align-items:center;flex-wrap:wrap;border-color:#F2C66D55}
+.ring{width:82px;height:82px;border-radius:50%;display:grid;place-items:center;flex-shrink:0;filter:drop-shadow(0 0 9px var(--c));background:conic-gradient(var(--c) calc(var(--p)*1%),#ffffff14 0)}
+.ring b{width:66px;height:66px;border-radius:50%;background:#090B13;display:grid;place-items:center;font:700 24px 'Chakra Petch';color:var(--c)}
+.title{font:700 24px 'Chakra Petch';color:#F2C66D;text-shadow:0 0 18px #F2C66D66}
+.pill{white-space:nowrap;flex-shrink:0;border:1px solid var(--c);color:var(--c);border-radius:99px;padding:5px 14px;font:700 14px 'Chakra Petch';box-shadow:0 0 16px -3px var(--c)}
+.muted{color:#7F8AA8;font-size:12px}.grow{flex:1;min-width:220px}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.kpi{border-top:2px solid var(--c)}.kpi b{display:block;font:700 23px 'Chakra Petch';color:var(--c)}
+.sess{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.bar{height:3px;background:#ffffff14;margin-top:6px}.bar i{display:block;height:3px;background:#62E6FF;box-shadow:0 0 10px #62E6FF}
+.tbl{overflow-x:auto}.tbl table{width:100%;border-collapse:collapse;font-size:12px}.tbl th{color:#7F8AA8;text-align:left;font-weight:600}.tbl td,.tbl th{padding:5px 7px;border:0;border-bottom:1px solid #ffffff10;white-space:nowrap}
+div.stButton>button{background:#F2C66D14;border:1px solid #F2C66D88;color:#F2C66D;border-radius:10px;font-family:'Chakra Petch'}
+a{color:#62E6FF!important}@media(max-width:800px){.kpis{grid-template-columns:repeat(2,1fr)}.sess{grid-template-columns:1fr}}
+</style>""", unsafe_allow_html=True)
 
 
-def parse_spot_override(raw: str) -> float | None:
-    txt = raw.strip().replace(",", "")
-    if not txt:
+def card(body, cls="", color=GOLD):
+    return f'<div class="glass {cls}" style="--c:{color}">{body}</div>'
+
+
+def table(head, rows):
+    h = "".join(f"<th>{c}</th>" for c in head)
+    b = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+    return card(f"<table><tr>{h}</tr>{b}</table>", "tbl")
+
+
+def tint(text, good):
+    color = MUTE if good is None else UP if good else DOWN
+    return f'<span style="color:{color}">{text}</span>'
+
+
+def parse_price(raw):
+    s = raw.strip().replace(" ", "")
+    if not s:
         return None
+    if re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", s):
+        s = s.replace(",", "")
+    elif re.fullmatch(r"\d{1,3}(\.\d{3})+,\d+", s):
+        s = s.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"\d+,\d{1,2}", s):
+        s = s.replace(",", ".")
     try:
-        val = float(txt)
-        return val if val > 0 else None
+        value = float(s)
+        return value if 0 < value < 100000 else float("nan")
     except ValueError:
-        return None
+        return float("nan")
 
 
-def resample_4h(df_1h: pd.DataFrame) -> pd.DataFrame:
-    if df_1h.empty:
+@st.cache_data(ttl=REFRESH, show_spinner=False)
+def history(symbol, interval, period):
+    try:
+        df = yf.Ticker(symbol).history(interval=interval, period=period, auto_adjust=False)
+        df = df[["Open", "High", "Low", "Close"]].dropna()
+        df.index = pd.to_datetime(df.index, utc=True)
+        return df
+    except Exception:
         return pd.DataFrame()
-    return (
-        df_1h.resample("4h", label="left", closed="left")
-        .agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"})
-        .dropna(subset=["Open", "High", "Low", "Close"])
-    )
 
 
-def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
-    out = df.copy()
-    close = out["Close"].astype(float)
-    for p in EMA_PERIODS:
-        out[f"EMA_{p}"] = close.ewm(span=p, adjust=False).mean()
+def indicators(df):
+    d = df.copy()
+    for n in EMAS:
+        d[f"E{n}"] = d.Close.ewm(span=n, adjust=False).mean()
+    delta = d.Close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    d["RSI"] = 100 - 100 / (1 + gain / loss)
+    d["RSIsig"] = d.RSI.rolling(14).mean()
+    d["MACD"] = d.Close.ewm(span=12, adjust=False).mean() - d.Close.ewm(span=26, adjust=False).mean()
+    d["Sig"] = d.MACD.ewm(span=9, adjust=False).mean()
+    d["Hist"] = d.MACD - d.Sig
+    return d
 
-    delta = close.diff()
-    gain = delta.clip(lower=0.0).ewm(alpha=1 / 14, adjust=False).mean()
-    loss = (-delta.clip(upper=0.0)).ewm(alpha=1 / 14, adjust=False).mean()
-    rs = gain / loss.replace(0.0, np.nan)
-    out["RSI"] = (100.0 - (100.0 / (1.0 + rs))).fillna(50.0)
-    out["RSI_SIG"] = out["RSI"].rolling(14, min_periods=1).mean()
 
-    ema_fast = close.ewm(span=12, adjust=False).mean()
-    ema_slow = close.ewm(span=26, adjust=False).mean()
-    out["MACD"] = ema_fast - ema_slow
-    out["MACD_SIG"] = out["MACD"].ewm(span=9, adjust=False).mean()
-    out["MACD_HIST"] = out["MACD"] - out["MACD_SIG"]
+def analyse(d):
+    x = d.iloc[-1]
+    ribbon = [x[f"E{n}"] for n in EMAS if len(d) >= n]
+    stack = 0
+    if len(ribbon) == len(EMAS):
+        stack = 1 if ribbon == sorted(ribbon, reverse=True) else -1 if ribbon == sorted(ribbon) else 0
+    sign = lambda v: 1 if v > 0 else -1 if v < 0 else 0
+    votes = [sign(x.E9 - x.E20), sign(x.Close - x.E200) if len(d) >= 200 else 0,
+             sign(x.RSI - x.RSIsig), sign(x.Hist), stack]
+    s = sum(votes) / len(votes)
+    above = d.E9 > d.E20
+    flips = above.ne(above.shift()).iloc[1:].tail(3)
+    cross = ("Bull cross" if above.iloc[-1] else "Bear cross") if flips.any() else "None"
+    return dict(s=s, bias="BUY" if s >= 0.6 else "SELL" if s <= -0.6 else "WAIT",
+                cross=cross, stack={1: "Bull stack", -1: "Bear stack", 0: "Mixed"}[stack])
+
+
+def get_text(url):
+    r = requests.get(url, headers=UA, timeout=8)
+    r.raise_for_status()
+    return r
+
+
+@st.cache_data(ttl=REFRESH, show_spinner=False)
+def calendar():
+    try:
+        return get_text("https://nfs.faireconomy.media/ff_calendar_thisweek.json").json(), ""
+    except Exception as e:
+        return [], type(e).__name__
+
+
+@st.cache_data(ttl=REFRESH, show_spinner=False)
+def headlines():
+    feeds = {"Google News": "https://news.google.com/rss/search?q=gold+XAUUSD+when:2d&hl=en-US&gl=US&ceid=US:en",
+             "FXStreet": "https://www.fxstreet.com/rss/news",
+             "Investing": "https://www.investing.com/rss/news_11.rss"}
+    out, seen, failed = [], set(), []
+    for source, url in feeds.items():
+        try:
+            raw = get_text(url).content
+            try:
+                items = [(i.findtext("title", ""), i.findtext("link", ""), i.findtext("pubDate", ""))
+                         for i in ET.fromstring(raw).iter("item")]
+            except ET.ParseError:  # tolerant fallback for malformed XML
+                text = raw.decode("utf-8", "ignore").replace("<![CDATA[", "").replace("]]>", "")
+                items = [(t, l, "") for t, l in re.findall(
+                    r"<item>.*?<title>(.*?)</title>.*?<link>(.*?)</link>", text, re.S)]
+            for title, link, when in items[:12]:
+                key = re.sub(r"\W", "", title.split(" - ")[0].lower())
+                if key and key not in seen:
+                    seen.add(key)
+                    stamp = pd.to_datetime(when, utc=True, errors="coerce")
+                    out.append((stamp, html.unescape(title).strip(), link.strip(), source))
+        except Exception:
+            failed.append(source)
+    out.sort(key=lambda h: h[0].timestamp() if pd.notna(h[0]) else 0, reverse=True)
+    return out[:18], failed
+
+
+def sessions(now):
+    out = []
+    for name, zone, start, end in [("Asian", "Asia/Tokyo", 9, 18), ("London", "Europe/London", 8, 17),
+                                   ("New York", "America/New_York", 8, 17)]:
+        tz = pytz.timezone(zone)
+        day = now.astimezone(tz).date()
+        while True:
+            a = tz.localize(datetime.combine(day, time(start)))
+            b = tz.localize(datetime.combine(day, time(end)))
+            if b > now and day.weekday() < 5:
+                break
+            day += timedelta(days=1)
+        out.append((name, a.astimezone(MYT), b.astimezone(MYT)))
     return out
 
 
-def summarize_tf(label: str, weight_pct: float, risk_cap_pct: float, df: pd.DataFrame, spot_override: float | None = None) -> dict:
-    last = df.iloc[-1]
-    prev = df.iloc[-2] if len(df) >= 2 else last
-    px = float(spot_override) if spot_override else float(last["Close"])
+def market_closed(now):
+    t = now.astimezone(NY)
+    wd, h = t.weekday(), t.hour
+    return wd == 5 or (wd == 4 and h >= 17) or (wd == 6 and h < 18) or h == 17
 
-    e9, e20, e33, e50, e100, e200 = [float(last[f"EMA_{p}"]) for p in EMA_PERIODS]
-    p9, p20 = float(prev["EMA_9"]), float(prev["EMA_20"])
 
-    if p9 <= p20 and e9 > e20:
-        cross = "9>20 CROSS"
-    elif p9 >= p20 and e9 < e20:
-        cross = "9<20 CROSS"
+def span(delta):
+    m = max(0, int(delta.total_seconds() // 60))
+    return f"{m // 1440}d {m % 1440 // 60}h" if m >= 1440 else f"{m // 60}h {m % 60:02d}m"
+
+
+# ---------- controls ----------
+ss = st.session_state
+ss.setdefault("deadline", pytime.time() + REFRESH)
+hud = st.empty()
+c1, c2, c3, c4, c5 = st.columns([2.2, 1, 1.2, 0.9, 0.9], vertical_alignment="bottom")
+raw_spot = c1.text_input("Spot / broker override", placeholder="e.g. 3647.06 or 3,647.06")
+focus_tf = c2.selectbox("Focus frame", list(WEIGHTS), index=3, format_func=LABEL.get)
+risk = c3.number_input("Total risk % (max 1.00)", 0.10, 1.00, 0.50, 0.05)
+auto = c4.toggle("5m Auto", value=True)
+if c5.button("SYNC NOW") or (auto and pytime.time() >= ss.deadline):
+    st.cache_data.clear()
+    ss.deadline = pytime.time() + REFRESH
+    st.rerun()
+
+# ---------- data ----------
+now = datetime.now(UTC)
+with st.spinner("Syncing market feeds"):
+    base = {tf: history("GC=F", tf, p) for tf, p in [("1h", "730d"), ("30m", "60d"), ("15m", "60d"), ("5m", "30d")]}
+    if not base["1h"].empty:
+        base["4h"] = base["1h"].resample("4h").agg(
+            {"Open": "first", "High": "max", "Low": "min", "Close": "last"}).dropna()
+    macro = {s: history(s, "1d", "1mo") for s in ("DX-Y.NYB", "^TNX", "GC=F")}
+
+mtf_frames = {}
+for tf in WEIGHTS:
+    df = base.get(tf)
+    if df is not None and not df.empty:
+        closed = df[df.index + pd.Timedelta(minutes=MINUTES[tf]) <= now]  # closed bars only
+        if len(closed) >= 35:
+            mtf_frames[tf] = indicators(closed)
+if not mtf_frames:
+    st.error("No gold data from Yahoo Finance. Press SYNC NOW, or check your connection and yfinance version.")
+    st.stop()
+focus_df = mtf_frames[focus_tf] if focus_tf in mtf_frames else next(iter(mtf_frames.values()))
+shown_tf = focus_tf if focus_tf in mtf_frames else next(iter(mtf_frames))
+
+latest = base["5m"] if not base["5m"].empty else focus_df
+proxy, stamp = float(latest.Close.iloc[-1]), latest.index[-1]
+age = (now - stamp.to_pydatetime()).total_seconds() / 60
+spot = parse_price(raw_spot)
+if spot is not None and (pd.isna(spot) or abs(spot / proxy - 1) > 0.05):
+    st.warning("Override ignored: enter a price within 5% of the GC=F proxy.")
+    spot = None
+price = spot if spot is not None else proxy
+offset = price - proxy  # futures-to-broker basis applied to displayed levels
+
+results = {tf: analyse(d) for tf, d in mtf_frames.items()}
+score = 50 + 50 * sum(WEIGHTS[t] * r["s"] for t, r in results.items()) / sum(WEIGHTS.values())
+side = "LONG" if score >= 70 else "SHORT" if score <= 30 else None
+lower = [results.get(t, {}).get("bias", "WAIT") for t in ("15m", "5m")]
+blocks = []
+if not side: blocks.append("score is between 30 and 70")
+if all(b == "WAIT" for b in lower): blocks.append("M15 and M5 both WAIT")
+if side and ("SELL" if side == "LONG" else "BUY") in lower: blocks.append("a lower frame opposes")
+if market_closed(now): blocks.append("market closed")
+elif age > 30: blocks.append("data is stale")
+ready = not blocks
+mode = "EXECUTION READY" if ready else "CAPITAL PRESERVATION"
+mode_color = (UP if side == "LONG" else DOWN) if ready else GOLD
+reason = f"{side} bias. Confirm the trigger on your broker chart." if ready else "Stand aside: " + ", ".join(blocks) + "."
+
+
+def draw_hud():
+    left = max(0, int(ss.deadline - pytime.time()))
+    timer = f"Next sync in {left // 60}:{left % 60:02d}" if auto else "Auto sync off"
+    hud.markdown(card(
+        f'<div class="ring" style="--p:{score:.0f}"><b>{score:.0f}</b></div>'
+        f'<div class="grow"><div class="title">XAUUSD scalping desk</div><div>{reason}</div>'
+        f'<div class="muted">{datetime.now(MYT):%a %d %b %Y, %H:%M:%S} MYT. {timer}</div></div>'
+        f'<div class="pill">{mode}</div>', "hud", mode_color), unsafe_allow_html=True)
+
+
+draw_hud()
+
+
+def daily(symbol):
+    d = macro[symbol]
+    if len(d) < 2:
+        return None, None
+    return float(d.Close.iloc[-1]), float(d.Close.iloc[-1] - d.Close.iloc[-2])
+
+
+prev = macro["GC=F"].Close.iloc[-2] if len(macro["GC=F"]) > 1 else proxy
+dxy, dxy_chg = daily("DX-Y.NYB")
+tny, tny_chg = daily("^TNX")
+
+
+def kpi(name, value, note, color):
+    return card(f'<span class="muted">{name}</span><b>{value}</b><span class="muted">{note}</span>', "kpi", color)
+
+
+st.markdown('<div class="kpis">' +
+    kpi("Broker spot" if spot is not None else "Gold proxy GC=F", f"{price:,.2f}", f"{proxy - prev:+.2f} on day (futures)", GOLD) +
+    kpi("DXY", f"{dxy:.2f}" if dxy else "n/a", f"{dxy_chg:+.2f}, rising weighs on gold" if dxy else "feed unavailable", CYAN) +
+    kpi("US10Y yield", f"{tny:.3f}%" if tny else "n/a", f"{tny_chg * 100:+.1f} bp" if tny else "feed unavailable", "#B69CFF") +
+    kpi("Weighted score", f"{score:.1f}/100", "Long ≥70, short ≤30", mode_color) +
+    kpi("Total risk cap", f"{risk:.2f}%", "Hard cap 1.00%. Target 1:2 RR or better", UP) +
+    "</div>", unsafe_allow_html=True)
+
+sess_html = ""
+for name, a, b in sessions(now):
+    live = a <= now < b and not market_closed(now)
+    pct = (now - a) / (b - a) * 100 if live else 0
+    status = f"Open, closes in {span(b - now)}" if live else f"Closed, opens in {span(a - now)}" if a > now else "Market closed"
+    sess_html += card(f'<b>{name}</b> {tint(status, True if live else None)}<div class="muted">{a:%a %H:%M} to {b:%H:%M} MYT</div>'
+                      f'<div class="bar"><i style="width:{pct:.0f}%"></i></div>')
+st.markdown(f'<div class="sess">{sess_html}</div>', unsafe_allow_html=True)
+
+# ---------- matrix and EMA position ----------
+left, right = st.columns([1.7, 1])
+rows = []
+for tf, w in WEIGHTS.items():
+    if tf not in mtf_frames:
+        rows.append([LABEL[tf], f"{w}%", "No data (WAIT)", "", "", "", "", "0"])
+        continue
+    r, x = results[tf], mtf_frames[tf].iloc[-1]
+    rows.append([LABEL[tf], f"{w}%",
+        tint(r["bias"], None if r["bias"] == "WAIT" else r["bias"] == "BUY"),
+        tint(r["cross"], None if r["cross"] == "None" else r["cross"].startswith("Bull")),
+        tint(r["stack"], None if r["stack"] == "Mixed" else r["stack"].startswith("Bull")),
+        tint(f"{x.RSI:.1f} / {x.RSIsig:.1f}", bool(x.RSI > x.RSIsig)),
+        tint(f"{x.Hist:+.2f}", bool(x.Hist > 0)), len(mtf_frames[tf])])
+left.markdown(table(["Frame", "Weight", "Bias", "9×20 (3 bars)", "Ribbon", "RSI / signal", "MACD hist", "Bars"], rows),
+              unsafe_allow_html=True)
+last = focus_df.iloc[-1]
+right.markdown(table([f"{LABEL[shown_tf]} EMA", "Level", "Distance", "Price is"], [
+    [n, f"{last[f'E{n}'] + offset:,.2f}", f"{price - last[f'E{n}'] - offset:+.2f}",
+     tint("Above" if price > last[f"E{n}"] + offset else "Below", bool(price > last[f"E{n}"] + offset))]
+    if len(focus_df) >= n else [n, "n/a", "", "Too few bars"] for n in EMAS]), unsafe_allow_html=True)
+
+# ---------- chart ----------
+view = focus_df.tail(120)
+x = view.index.tz_convert(MYT).strftime("%d %b %H:%M")
+fig = make_subplots(rows=1, cols=2, column_widths=[0.66, 0.34], horizontal_spacing=0.06,
+                    subplot_titles=(f"{LABEL[shown_tf]} price and EMA ribbon", "MACD 12, 26, 9"))
+fig.add_trace(go.Candlestick(x=x, open=view.Open + offset, high=view.High + offset, low=view.Low + offset,
+    close=view.Close + offset, name="Price", increasing_line_color=UP, decreasing_line_color=DOWN), 1, 1)
+for n, color in zip(EMAS, EMA_COLORS):
+    if len(focus_df) >= n:
+        fig.add_trace(go.Scatter(x=x, y=view[f"E{n}"] + offset, name=f"EMA {n}", line=dict(color=color, width=1.2)), 1, 1)
+rising = view.Hist.diff() >= 0
+bars = [(UP if r else "#1C7F63") if h >= 0 else ("#8C3246" if r else DOWN) for h, r in zip(view.Hist, rising)]
+fig.add_trace(go.Bar(x=x, y=view.Hist, marker_color=bars, name="Histogram"), 1, 2)
+for col, color in (("MACD", CYAN), ("Sig", GOLD)):
+    fig.add_trace(go.Scatter(x=x, y=view[col], name=col, line=dict(color=color, width=1.4)), 1, 2)
+fig.add_hline(y=price, line_dash="dot", line_color=GOLD, row=1, col=1)
+fig.update_layout(template="plotly_dark", height=430, margin=dict(l=8, r=8, t=30, b=8), hovermode="x unified",
+    paper_bgcolor="rgba(255,255,255,0.02)", plot_bgcolor="rgba(0,0,0,0)", xaxis_rangeslider_visible=False,
+    legend=dict(orientation="h", y=-0.14), font=dict(family="Manrope", color="#C9D1EA"))
+fig.update_xaxes(type="category", nticks=6, showgrid=False)
+fig.update_yaxes(gridcolor="#ffffff0d")
+st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+# ---------- calendar, headlines, notes ----------
+tab_cal, tab_news, tab_note = st.tabs(["CALENDAR", "HEADLINES", "DESK NOTE"])
+with tab_cal:
+    today = now.astimezone(MYT)
+    if (today.month == 12 and today.day >= 21) or (today.month == 1 and today.day <= 2):
+        st.warning("Year-end holiday window: expect thin liquidity, wider spreads and early closes.")
+    f1, f2 = st.columns([3, 1])
+    impacts = f1.multiselect("Impact", ["High", "Medium", "Low"], ["High", "Medium"])
+    holidays = f2.toggle("Holiday / liquidity", value=True)
+    events, error = calendar()
+    rows, seen = [], set()
+    for e in sorted(events, key=lambda e: pd.Timestamp(e["date"])):
+        when = pd.Timestamp(e["date"]).tz_convert(MYT)
+        holiday = e.get("impact") == "Holiday"
+        wanted = holidays if holiday else e.get("impact") in impacts and e.get("country") == "USD"
+        key = (e.get("title"), e.get("country"), when)
+        if wanted and key not in seen and when > now - timedelta(hours=2):
+            seen.add(key)
+            rows.append([f"{when:%a %d %b %H:%M}", span(when - now) if when > now else "Passed",
+                *[html.escape(str(e.get(k) or "")) for k in ("country", "title", "impact", "forecast", "previous")]])
+    if rows:
+        st.markdown(table(["MYT", "In", "Ccy", "Event", "Impact", "Forecast", "Previous"], rows[:20]), unsafe_allow_html=True)
+    elif error:
+        st.info(f"Calendar feed unavailable ({error}). Check an official calendar before trading.")
     else:
-        cross = "9>20" if e9 > e20 else "9<20"
+        st.info("No matching events left in this week's feed.")
+with tab_news:
+    items, failed = headlines()
+    st.caption("Unconfirmed context from RSS. Never a trade signal." + (f" Unavailable: {', '.join(failed)}." if failed else ""))
+    body = "".join(
+        f'<div><span class="muted">{t.tz_convert(MYT).strftime("%d %b %H:%M") if pd.notna(t) else "Time unknown"}, {src}, unconfirmed</span><br>'
+        + (f'<a href="{html.escape(link)}" target="_blank">{html.escape(title)}</a>' if link.startswith("http") else html.escape(title))
+        + "</div>" for t, title, link, src in items)
+    st.markdown(card(body or "No headlines returned. Press SYNC NOW to retry."), unsafe_allow_html=True)
+with tab_note:
+    ss.setdefault("note", "Bias:\nKey levels:\nInvalidation:\nRules: max 1.00% total risk, minimum 1:2 RR, flat before high-impact news.")
+    st.text_area("Session override note (this browser session only)", key="note", height=140)
 
-    stack_bull = px > e33 > e50 > e100 > e200 and e9 > e20
-    stack_bear = px < e33 < e50 < e100 < e200 and e9 < e20
-    rsi = float(last["RSI"])
-    rsi_sig = float(last["RSI_SIG"])
-    hist = float(last["MACD_HIST"])
-    prev_hist = float(prev["MACD_HIST"])
+st.caption(f"GC=F is COMEX futures, a proxy that differs from spot XAUUSD. Yahoo data may be delayed. "
+           f"Latest bar {stamp.tz_convert(MYT):%d %b %H:%M} MYT ({age:.0f} min old). "
+           f"Signals use closed bars; H4 is resampled from H1. Override shifts price levels by {offset:+.2f}. "
+           "Cache 300s. Not financial advice.")
 
-    pts = (
-        (1 if e9 > e20 else -1)
-        + (1 if px > e50 else -1)
-        + (1 if px > e200 else -1)
-        + (1 if rsi > rsi_sig else -1)
-        + (1 if hist > 0 else -1)
-    )
-    sig = "BUY" if (stack_bull and rsi > rsi_sig and hist > 0) else ("SELL" if (stack_bear and rsi < rsi_sig and hist < 0) else "WAIT")
-    bias = "BULL BIAS" if pts >= 2 else ("BEAR BIAS" if pts <= -2 else "NEUTRAL")
-
-    return {
-        "TF": label,
-        "Wt": f"{weight_pct:.1f}%",
-        "RiskCap": f"{risk_cap_pct:.2f}%",
-        "Bias": bias,
-        "Signal": sig,
-        "EMA 9x20": cross,
-        "Ribbon": "BULL" if stack_bull else ("BEAR" if stack_bear else "MIXED"),
-        "RSI vs Sig": f"{rsi:.1f} {'>' if rsi > rsi_sig else '<'} {rsi_sig:.1f}",
-        "MACD Osc": f"{hist:+.2f} ({'↑' if hist >= prev_hist else '↓'})",
-        "Bars": len(df),
-        "Last (MYT)": df.index[-1].strftime("%d %b %H:%M"),
-    }
-
-
-def weighted_mtf_score(rows: list[dict]) -> tuple[float, str]:
-    weight_map = {tf: w for tf, _, _, w, _ in MTF_SPECS}
-    total_w = sum(weight_map.values())
-    val_map = {"BULL BIAS": 1.0, "NEUTRAL": 0.0, "BEAR BIAS": -1.0}
-    num = sum(val_map.get(r["Bias"], 0.0) * weight_map.get(r["TF"], 0.0) for r in rows)
-    norm = num / total_w if total_w else 0.0
-    score_0_100 = round((norm + 1.0) * 50.0, 1)
-    edge = "BUY BIAS" if norm >= 0.25 else ("SELL BIAS" if norm <= -0.25 else "NEUTRAL")
-    return score_0_100, edge
-
-
-def session_status_myt(now_myt: datetime) -> list[dict]:
-    if now_myt.weekday() >= 5:
-        return [{"Session": s, "Window (MYT)": "DST-aware", "Status": "Weekend"} for s in ("Asian", "London", "New York")]
-
-    myt_t = now_myt.time()
-    lon_now = now_myt.astimezone(LONDON_TZ)
-    ny_now = now_myt.astimezone(NY_TZ)
-
-    def fmt_win(tz, dt_local):
-        s = tz.localize(datetime.combine(dt_local.date(), time(8, 0))).astimezone(MYT).strftime("%H:%M")
-        e = tz.localize(datetime.combine(dt_local.date(), time(17, 0))).astimezone(MYT).strftime("%H:%M")
-        return f"{s}–{e}"
-
-    return [
-        {"Session": "Asian", "Window (MYT)": "07:00–16:00", "Status": "ACTIVE" if time(7, 0) <= myt_t < time(16, 0) else "Closed"},
-        {"Session": "London", "Window (MYT)": fmt_win(LONDON_TZ, lon_now), "Status": "ACTIVE" if time(8, 0) <= lon_now.time() < time(17, 0) else "Closed"},
-        {"Session": "New York", "Window (MYT)": fmt_win(NY_TZ, ny_now), "Status": "ACTIVE" if time(8, 0) <= ny_now.time() < time(17, 0) else "Closed"},
-    ]
-
-
-@st.cache_data(ttl=AUTO_REFRESH_SECONDS, show_spinner=False)
-def fetch_ohlc(symbol: str, period: str, interval: str) -> pd.DataFrame:
-    df = yf.Ticker(symbol).history(period=period, interval=interval)
-    if df is None or df.empty or not {"Open", "High", "Low", "Close"}.issubset(df.columns):
-        return pd.DataFrame()
-    df = df.dropna(subset=["Open", "High", "Low", "Close"]).copy()
-    idx = pd.DatetimeIndex(df.index)
-    if idx.tz is None:
-        df.index = idx.tz_localize(pytz.UTC).tz_convert(MYT)
-    else:
-        df.index = idx.tz_convert(MYT)
-    return df
-
-
-@st.cache_data(ttl=AUTO_REFRESH_SECONDS, show_spinner=False)
-def fetch_fast_last(symbol: str) -> float | None:
+# ---------- auto refresh (last, so the page renders first) ----------
+if auto:
     try:
-        val = yf.Ticker(symbol).fast_info.get("lastPrice")
-        return float(val) if val is not None else None
-    except Exception:
-        return None
-
-
-@st.cache_data(ttl=AUTO_REFRESH_SECONDS, show_spinner=False)
-def fetch_headlines(limit: int = 6) -> list[dict]:
-    items = []
-    for url in RSS_FEEDS:
-        try:
-            resp = requests.get(url, timeout=6, headers={"User-Agent": "Mozilla/5.0"})
-            resp.raise_for_status()
-            root = ET.fromstring(resp.content)
-            for el in root.findall(".//item")[:limit]:
-                title = (el.findtext("title") or "").strip()
-                if title:
-                    items.append({"Source": url.split("/")[2], "Headline": title})
-            if items:
-                return items[:limit]
-        except Exception:
-            continue
-    return FALLBACK_HEADLINES
-
-
-def main() -> None:
-    now_myt = datetime.now(MYT)
-    if "last_sync_ts" not in st.session_state:
-        st.session_state.last_sync_ts = pytime.monotonic()
-
-    sessions = session_status_myt(now_myt)
-    active_sessions = [s["Session"] for s in sessions if s["Status"] == "ACTIVE"]
-    session_label = " / ".join(active_sessions) if active_sessions else ("WEEKEND" if now_myt.weekday() >= 5 else "STANDBY")
-
-    h1, h2, h3, h4, h5 = st.columns([2.2, 0.85, 1.15, 0.85, 0.85])
-    h1.markdown(
-        f"""
-        <div class="desk-hud">
-          <div>
-            <div class="hud-title">XAUUSD // QUANT DESK</div>
-            <div class="hud-sub">{now_myt.strftime('%d %b %Y · %H:%M:%S MYT')} · 5M AUTO-SYNC</div>
-          </div>
-          <div class="hud-pill">SESSION: {session_label}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    focus_tf = h2.selectbox("Chart TF", ["5m", "15m", "30m", "1h", "4h"], index=1, label_visibility="collapsed")
-    spot_txt = h3.text_input("Spot Override", placeholder="e.g. 3647.06", label_visibility="collapsed")
-    auto_5m = h4.toggle("5m Auto", value=True)
-    if h5.button("SYNC NOW", use_container_width=True):
-        st.cache_data.clear()
-        st.session_state.last_sync_ts = pytime.monotonic()
-        st.rerun()
-
-    spot_override = parse_spot_override(spot_txt)
-    if spot_txt.strip() and spot_override is None:
-        st.toast("Invalid spot override; using GC=F proxy.")
-
-    mtf_frames, mtf_rows = {}, []
-    raw_1h_for_4h = None
-    for tf_label, period, interval, weight, risk_cap in MTF_SPECS:
-        raw = fetch_ohlc("GC=F", period, interval)
-        if tf_label == "1h" and not raw.empty:
-            raw_1h_for_4h = raw
-        if tf_label == "4h":
-            raw = resample_4h(raw_1h_for_4h) if raw_1h_for_4h is not None else raw
-        if raw is not None and not raw.empty:
-            ind = compute_indicators(raw)
-            mtf_frames[tf_label] = ind
-            mtf_rows.append(summarize_tf(tf_label, weight * 100.0, risk_cap, ind, spot_override=spot_override))
-
-    if not mtf_frames:
-        st.error("No GC=F data returned.")
-        return
-
-    mtf_score, mtf_edge = weighted_mtf_score(mtf_rows)
-    pill_cls = "bull" if mtf_edge == "BUY BIAS" and mtf_score >= 70 else ("bear" if mtf_edge == "SELL BIAS" and mtf_score <= 30 else "wait")
-    mode_txt = "EXECUTION READY" if pill_cls in ("bull", "bear") else "CAPITAL PRESERVATION"
-
-    elapsed = pytime.monotonic() - st.session_state.last_sync_ts
-    remaining = max(0, int(AUTO_REFRESH_SECONDS - elapsed))
-    sync_status = f"NEXT SYNC: {remaining // 60}:{remaining % 60:02d}" if auto_5m else "AUTO-SYNC: PAUSED"
-
-    st.markdown(
-        f'<div class="desk-hud" style="padding:0.4rem 0.9rem; margin-bottom:0.5rem;">'
-        f'<span class="hud-sub">WEIGHTED MTF: <b>{mtf_score}/100 ({mtf_edge})</b> · WTS 0.5/2/2/2/2% · MAX RISK 1.00% · {sync_status}</span>'
-        f'<span class="hud-pill {pill_cls}">MODE: {mode_txt}</span>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
-
-    st.dataframe(pd.DataFrame(mtf_rows), use_container_width=True, hide_index=True, height=215)
-
-    fast_dxy = fetch_fast_last("DX-Y.NYB")
-    fast_tnx = fetch_fast_last("^TNX")
-    focus_df = mtf_frames.get(focus_tf) or next(iter(mtf_frames.values()))
-    focus_row = next((r for r in mtf_rows if r["TF"] == focus_tf), mtf_rows[0])
-    px = spot_override if spot_override else float(focus_df.iloc[-1]["Close"])
-
-    k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("XAU / GC=F", f"{px:.2f}", "OVERRIDE" if spot_override else "PROXY")
-    k2.metric("DXY", f"{fast_dxy:.3f}" if fast_dxy else "N/A")
-    k3.metric("US10Y", f"{fast_tnx:.3f}" if fast_tnx else "N/A")
-    k4.metric(f"{focus_tf.upper()} SIGNAL", focus_row["Signal"], focus_row["Bias"])
-    k5.metric("RSI / MACD", focus_row["RSI vs Sig"], focus_row["MACD Osc"])
-
-    ch_col, side_col = st.columns([2.6, 1.0])
-    with ch_col:
-        tail = focus_df.tail(180)
-        hist_colors = np.where(tail["MACD_HIST"] >= 0, "#10b981", "#f43f5e")
-        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.74, 0.26], vertical_spacing=0.03)
-        fig.add_trace(
-            go.Candlestick(
-                x=tail.index, open=tail["Open"], high=tail["High"], low=tail["Low"], close=tail["Close"],
-                name="GC=F", increasing_line_color="#10b981", decreasing_line_color="#f43f5e",
-            ),
-            row=1, col=1,
-        )
-        for p, col in [(9, "#22d3ee"), (20, "#fbbf24"), (33, "#fb923c"), (50, "#c084fc"), (100, "#60a5fa"), (200, "#f43f5e")]:
-            fig.add_trace(go.Scatter(x=tail.index, y=tail[f"EMA_{p}"], mode="lines", name=f"EMA {p}", line=dict(width=1.15, color=col)), row=1, col=1)
-        fig.add_trace(go.Bar(x=tail.index, y=tail["MACD_HIST"], name="Hist", marker_color=hist_colors), row=2, col=1)
-        fig.add_trace(go.Scatter(x=tail.index, y=tail["MACD"], mode="lines", name="MACD", line=dict(width=1.2, color="#22d3ee")), row=2, col=1)
-        fig.add_trace(go.Scatter(x=tail.index, y=tail["MACD_SIG"], mode="lines", name="Sig", line=dict(width=1.0, dash="dot", color="#fbbf24")), row=2, col=1)
-        fig.update_layout(
-            height=415,
-            margin=dict(l=6, r=6, t=26, b=6),
-            xaxis_rangeslider_visible=False,
-            template="plotly_dark",
-            paper_bgcolor="rgba(9,15,28,0.75)",
-            plot_bgcolor="rgba(5,8,15,0.65)",
-            legend=dict(orientation="h", y=1.09, font=dict(size=10)),
-        )
-        st.plotly_chart(fig, use_container_width=True)
-
-    with side_col:
-        last_bar = focus_df.iloc[-1]
-        ema_rows = [{"EMA": f"EMA {p}", "Val": f"{last_bar[f'EMA_{p}']:.2f}", "Pos": "▲" if px > last_bar[f"EMA_{p}"] else "▼"} for p in EMA_PERIODS]
-        st.dataframe(pd.DataFrame(ema_rows), use_container_width=True, hide_index=True, height=235)
-        st.dataframe(pd.DataFrame(session_status_myt(now_myt)), use_container_width=True, hide_index=True, height=145)
-
-    t1, t2, t3 = st.tabs(["CALENDAR", "HEADLINES", "DESK NOTE"])
-    with t1:
-        cal_rows = [
-            {
-                "Time (MYT)": r["dt"].strftime("%a %d %b %H:%M"),
-                "Event": r["Event"],
-                "Impact": r["Impact"],
-                "Fcst/Prev": f"{r['Fcst']} / {r['Prev']}",
-                "ETA": f"{int((r['dt'] - now_myt).total_seconds() // 60)}m",
-            }
-            for r in CALENDAR_EVENTS
-            if r["dt"] >= now_myt - timedelta(hours=2)
-        ]
-        st.dataframe(pd.DataFrame(cal_rows), use_container_width=True, hide_index=True, height=135)
-    with t2:
-        st.dataframe(pd.DataFrame(fetch_headlines()), use_container_width=True, hide_index=True, height=135)
-    with t3:
-        st.caption("Proxy feed (GC=F) may lag spot XAUUSD; max 1% total risk, min 1:2 RR, confirm M5 structure.")
-
-    if auto_5m:
-        pytime.sleep(min(remaining, 30))
-        if pytime.monotonic() - st.session_state.last_sync_ts >= AUTO_REFRESH_SECONDS:
-            st.cache_data.clear()
-            st.session_state.last_sync_ts = pytime.monotonic()
-        st.rerun()
-
-
-if __name__ == "__main__":
-    main()
+        from streamlit_autorefresh import st_autorefresh  # optional backstop
+        st_autorefresh(interval=(REFRESH + 5) * 1000, key="backstop")
+    except ImportError:
+        pass
+    while pytime.time() < ss.deadline:
+        draw_hud()
+        pytime.sleep(1)
+    st.rerun()
