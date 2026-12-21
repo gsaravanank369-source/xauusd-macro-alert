@@ -90,15 +90,41 @@ def parse_price(raw):
         return float("nan")
 
 
+@st.cache_resource
+def guard_store():
+    return {}  # shared by every browser tab on this server
+
+
+def guarded(key, fetch, min_gap=60):
+    """Limit request rate, back off after failures and keep the last good data."""
+    e = guard_store().setdefault(key, {"data": None, "tried": 0.0, "fails": 0, "until": 0.0})
+    t = pytime.time()
+    if t < e["until"] or t - e["tried"] < min_gap:
+        return e["data"]
+    e["tried"] = t
+    try:
+        data = fetch()
+        if data is None or len(data) == 0:
+            raise ValueError("empty response")
+        e.update(data=data, fails=0, until=0.0)
+    except Exception as ex:
+        e["fails"] += 1
+        wait = min(3600, 300 * 2 ** min(e["fails"] - 1, 4))  # 5, 10, 20, 40, 60 min
+        response = getattr(ex, "response", None)
+        retry = response.headers.get("Retry-After", "") if response is not None else ""
+        e["until"] = t + max(wait, int(retry) if retry.isdigit() else 0)
+    return e["data"]
+
+
 @st.cache_data(ttl=REFRESH, show_spinner=False)
 def history(symbol, interval, period):
-    try:
+    def fetch():
         df = yf.Ticker(symbol).history(interval=interval, period=period, auto_adjust=False)
         df = df[["Open", "High", "Low", "Close"]].dropna()
         df.index = pd.to_datetime(df.index, utc=True)
         return df
-    except Exception:
-        return pd.DataFrame()
+    data = guarded(f"{symbol} {interval}", fetch)
+    return data if data is not None else pd.DataFrame()
 
 
 def indicators(df):
@@ -143,12 +169,11 @@ def get_text(url):
     return r
 
 
-@st.cache_data(ttl=REFRESH, show_spinner=False)
+@st.cache_data(ttl=900, show_spinner=False)
 def calendar():
-    try:
-        return get_text("https://nfs.faireconomy.media/ff_calendar_thisweek.json").json(), ""
-    except Exception as e:
-        return [], type(e).__name__
+    data = guarded("Calendar", lambda: get_text(
+        "https://nfs.faireconomy.media/ff_calendar_thisweek.json").json(), 900)
+    return (data, "") if data else ([], "paused or unreachable")
 
 
 @st.cache_data(ttl=REFRESH, show_spinner=False)
@@ -159,7 +184,10 @@ def headlines():
     out, seen, failed = [], set(), []
     for source, url in feeds.items():
         try:
-            raw = get_text(url).content
+            raw = guarded(source, lambda: get_text(url).content, 120)
+            if raw is None:
+                failed.append(source)
+                continue
             try:
                 items = [(i.findtext("title", ""), i.findtext("link", ""), i.findtext("pubDate", ""))
                          for i in ET.fromstring(raw).iter("item")]
@@ -212,11 +240,16 @@ ss.setdefault("deadline", pytime.time() + REFRESH)
 hud = st.empty()
 c1, c2, c3, c4, c5 = st.columns([2.2, 1, 1.2, 0.9, 0.9], vertical_alignment="bottom")
 raw_spot = c1.text_input("Spot / broker override", placeholder="e.g. 3647.06 or 3,647.06")
-focus_tf = c2.selectbox("Focus frame", list(WEIGHTS), index=3, format_func=LABEL.get)
+focus_tf = c2.selectbox("Chart frame", ["3m", *WEIGHTS], index=0, format_func=lambda t: LABEL.get(t, "M3"))
 risk = c3.number_input("Total risk % (max 1.00)", 0.10, 1.00, 0.50, 0.05)
 auto = c4.toggle("5m Auto", value=True)
-if c5.button("SYNC NOW") or (auto and pytime.time() >= ss.deadline):
-    st.cache_data.clear()
+clicked = c5.button("SYNC NOW")
+if clicked or (auto and pytime.time() >= ss.deadline):
+    if clicked:
+        st.cache_data.clear()
+    else:  # leave the calendar cached so its feed is not rate-limited
+        history.clear()
+        headlines.clear()
     ss.deadline = pytime.time() + REFRESH
     st.rerun()
 
@@ -242,6 +275,19 @@ if not mtf_frames:
 focus_df = mtf_frames[focus_tf] if focus_tf in mtf_frames else next(iter(mtf_frames.values()))
 shown_tf = focus_tf if focus_tf in mtf_frames else next(iter(mtf_frames))
 
+# M3 is for the chart and EMA table only, so it carries no score weight
+LABEL["3m"] = "M3"
+if focus_tf == "3m":
+    one = history("GC=F", "1m", "7d")
+    m3 = pd.DataFrame()
+    if not one.empty:
+        m3 = one.resample("3min").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"}).dropna()
+        m3 = m3[m3.index + pd.Timedelta(minutes=3) <= now]
+    if len(m3) >= 35:
+        focus_df, shown_tf = indicators(m3), "3m"
+    else:
+        st.warning(f"M3 data is unavailable, so the chart shows {LABEL[shown_tf]}.")
+
 latest = base["5m"] if not base["5m"].empty else focus_df
 proxy, stamp = float(latest.Close.iloc[-1]), latest.index[-1]
 age = (now - stamp.to_pydatetime()).total_seconds() / 60
@@ -262,6 +308,8 @@ if all(b == "WAIT" for b in lower): blocks.append("M15 and M5 both WAIT")
 if side and ("SELL" if side == "LONG" else "BUY") in lower: blocks.append("a lower frame opposes")
 if market_closed(now): blocks.append("market closed")
 elif age > 30: blocks.append("data is stale")
+if any(k.startswith("GC=F") and v["until"] > pytime.time() for k, v in guard_store().items()):
+    blocks.append("gold feed paused")
 ready = not blocks
 mode = "EXECUTION READY" if ready else "CAPITAL PRESERVATION"
 mode_color = (UP if side == "LONG" else DOWN) if ready else GOLD
@@ -394,6 +442,8 @@ fig.update_layout(template="plotly_dark", height=500, margin=dict(l=8, r=8, t=30
     legend=dict(orientation="h", y=-0.14), font=dict(family="Manrope", color="#C9D1EA"))
 fig.update_xaxes(type="category", nticks=6, showgrid=False)
 fig.update_yaxes(gridcolor="#ffffff0d")
+fig.update_xaxes(showticklabels=False, row=1, col=2)  # same times as the panel below
+fig.update_xaxes(nticks=3, tickangle=0, row=2, col=2)
 st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
 # ---------- calendar, headlines, notes ----------
@@ -437,7 +487,12 @@ with tab_note:
 st.caption(f"GC=F is COMEX futures, a proxy that differs from spot XAUUSD. Yahoo data may be delayed. "
            f"Latest bar {stamp.tz_convert(MYT):%d %b %I:%M %p} MYT ({age:.0f} min old). "
            f"Signals use closed bars; H4 is resampled from H1. Override shifts price levels by {offset:+.2f}. "
-           "Cache 300s. Not financial advice.")
+           "Cache 300s (calendar 15 min). Not financial advice.")
+
+paused = [f"{k} until {datetime.fromtimestamp(v['until'], MYT):%I:%M %p}"
+          for k, v in guard_store().items() if v["until"] > pytime.time()]
+if paused:
+    st.warning("Feeds paused after failed requests, showing last good data if any: " + ", ".join(paused))
 
 # ---------- auto refresh (last, so the page renders first) ----------
 if auto:
