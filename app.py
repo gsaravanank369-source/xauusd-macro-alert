@@ -252,7 +252,7 @@ def draw_hud():
     hud.markdown(card(
         f'<div class="ring" style="--p:{score:.0f}"><b>{score:.0f}</b></div>'
         f'<div class="grow"><div class="title">XAUUSD scalping desk</div><div>{reason}</div>'
-        f'<div class="muted">{datetime.now(MYT):%a %d %b %Y, %H:%M:%S} MYT. {timer}</div></div>'
+        f'<div class="muted">{datetime.now(MYT):%a %d %b %Y, %I:%M:%S %p} MYT. {timer}</div></div>'
         f'<div class="pill">{mode}</div>', "hud", mode_color), unsafe_allow_html=True)
 
 
@@ -288,7 +288,7 @@ for name, a, b in sessions(now):
     live = a <= now < b and not market_closed(now)
     pct = (now - a) / (b - a) * 100 if live else 0
     status = f"Open, closes in {span(b - now)}" if live else f"Closed, opens in {span(a - now)}" if a > now else "Market closed"
-    sess_html += card(f'<b>{name}</b> {tint(status, True if live else None)}<div class="muted">{a:%a %H:%M} to {b:%H:%M} MYT</div>'
+    sess_html += card(f'<b>{name}</b> {tint(status, True if live else None)}<div class="muted">{a:%a %I:%M %p} to {b:%I:%M %p} MYT</div>'
                       f'<div class="bar"><i style="width:{pct:.0f}%"></i></div>')
 st.markdown(f'<div class="sess">{sess_html}</div>', unsafe_allow_html=True)
 
@@ -316,7 +316,7 @@ right.markdown(table([f"{LABEL[shown_tf]} EMA", "Level", "Distance", "Price is"]
 
 # ---------- chart ----------
 view = focus_df.tail(120)
-x = view.index.tz_convert(MYT).strftime("%d %b %H:%M")
+x = view.index.tz_convert(MYT).strftime("%d %b %I:%M %p")
 fig = make_subplots(rows=1, cols=2, column_widths=[0.66, 0.34], horizontal_spacing=0.06,
                     subplot_titles=(f"{LABEL[shown_tf]} price and EMA ribbon", "MACD 12, 26, 9"))
 fig.add_trace(go.Candlestick(x=x, open=view.Open + offset, high=view.High + offset, low=view.Low + offset,
@@ -355,7 +355,7 @@ with tab_cal:
         key = (e.get("title"), e.get("country"), when)
         if wanted and key not in seen and when > now - timedelta(hours=2):
             seen.add(key)
-            rows.append([f"{when:%a %d %b %H:%M}", span(when - now) if when > now else "Passed",
+            rows.append([f"{when:%a %d %b %I:%M %p}", span(when - now) if when > now else "Passed",
                 *[html.escape(str(e.get(k) or "")) for k in ("country", "title", "impact", "forecast", "previous")]])
     if rows:
         st.markdown(table(["MYT", "In", "Ccy", "Event", "Impact", "Forecast", "Previous"], rows[:20]), unsafe_allow_html=True)
@@ -367,7 +367,7 @@ with tab_news:
     items, failed = headlines()
     st.caption("Unconfirmed context from RSS. Never a trade signal." + (f" Unavailable: {', '.join(failed)}." if failed else ""))
     body = "".join(
-        f'<div><span class="muted">{t.tz_convert(MYT).strftime("%d %b %H:%M") if pd.notna(t) else "Time unknown"}, {src}, unconfirmed</span><br>'
+        f'<div><span class="muted">{t.tz_convert(MYT).strftime("%d %b %I:%M %p") if pd.notna(t) else "Time unknown"}, {src}, unconfirmed</span><br>'
         + (f'<a href="{html.escape(link)}" target="_blank">{html.escape(title)}</a>' if link.startswith("http") else html.escape(title))
         + "</div>" for t, title, link, src in items)
     st.markdown(card(body or "No headlines returned. Press SYNC NOW to retry."), unsafe_allow_html=True)
@@ -376,7 +376,7 @@ with tab_note:
     st.text_area("Session override note (this browser session only)", key="note", height=140)
 
 st.caption(f"GC=F is COMEX futures, a proxy that differs from spot XAUUSD. Yahoo data may be delayed. "
-           f"Latest bar {stamp.tz_convert(MYT):%d %b %H:%M} MYT ({age:.0f} min old). "
+           f"Latest bar {stamp.tz_convert(MYT):%d %b %I:%M %p} MYT ({age:.0f} min old). "
            f"Signals use closed bars; H4 is resampled from H1. Override shifts price levels by {offset:+.2f}. "
            "Cache 300s. Not financial advice.")
 
