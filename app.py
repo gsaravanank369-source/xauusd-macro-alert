@@ -40,6 +40,24 @@ a{color:#62E6FF!important}@media(max-width:800px){.kpis{grid-template-columns:re
 </style>""", unsafe_allow_html=True)
 
 
+st.markdown("""<style>
+.stApp{animation:grid 12s linear infinite}
+@keyframes grid{to{background-position:0 0,0 0,0 340px,0 0}}
+.kpi:hover{transform:translateY(-4px);box-shadow:0 0 24px -6px var(--c)}
+.ring{position:relative;animation:glow 3s ease-in-out infinite;animation-delay:var(--t,0s)}
+.ring::before{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid transparent;border-top-color:var(--c);border-bottom-color:#62E6FF;animation:spin 4s linear infinite;animation-delay:var(--t,0s)}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes glow{50%{filter:drop-shadow(0 0 20px var(--c))}}
+.pill{animation:pulse 2s ease-in-out infinite;animation-delay:var(--t,0s)}
+@keyframes pulse{50%{box-shadow:0 0 28px 0 var(--c)}}
+.bar i{background:linear-gradient(90deg,#62E6FF,#fff,#62E6FF);background-size:60px 100%;animation:flow 1.5s linear infinite}
+@keyframes flow{to{background-position:60px 0}}
+.tbl tr:hover{background:#62E6FF12}
+div.stButton>button{transition:box-shadow .25s,transform .15s}div.stButton>button:hover{box-shadow:0 0 18px #F2C66D88}div.stButton>button:active{transform:scale(.95)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>""", unsafe_allow_html=True)
+
+
 def card(body, cls="", color=GOLD):
     return f'<div class="glass {cls}" style="--c:{color}">{body}</div>'
 
@@ -253,7 +271,7 @@ def draw_hud():
         f'<div class="ring" style="--p:{score:.0f}"><b>{score:.0f}</b></div>'
         f'<div class="grow"><div class="title">XAUUSD scalping desk</div><div>{reason}</div>'
         f'<div class="muted">{datetime.now(MYT):%a %d %b %Y, %I:%M:%S %p} MYT. {timer}</div></div>'
-        f'<div class="pill">{mode}</div>', "hud", mode_color), unsafe_allow_html=True)
+        f'<div class="pill">{mode}</div>', "hud", f"{mode_color};--t:-{pytime.time() % 12:.2f}s"), unsafe_allow_html=True)
 
 
 draw_hud()
