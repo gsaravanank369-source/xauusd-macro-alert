@@ -1,4 +1,5 @@
 from datetime import datetime, time, timedelta
+import time as pytime
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -14,21 +15,71 @@ MYT = pytz.timezone("Asia/Kuala_Lumpur")
 LONDON_TZ = pytz.timezone("Europe/London")
 NY_TZ = pytz.timezone("America/New_York")
 
-st.set_page_config(page_title="XAUUSD Radar · MTF", layout="wide")
+AUTO_REFRESH_SECONDS = 300  # 5 minutes
+
+st.set_page_config(page_title="XAUUSD // QUANT DESK · MTF", layout="wide")
 
 st.markdown(
     """
     <style>
-      .block-container {padding-top: 0.8rem; padding-bottom: 1rem; max-width: 98%;}
-      div[data-testid="stMetric"] {padding: 0.3rem 0.55rem; border: 1px solid #2b2f3a; border-radius: 6px;}
-      div[data-testid="stMetricValue"] {font-size: 1.2rem;}
+      @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;700&display=swap');
+      :root {
+        --bg-0: #05080f;
+        --bg-1: rgba(11, 18, 32, 0.88);
+        --line: rgba(56, 189, 248, 0.24);
+        --cyan: #22d3ee;
+      }
+      .stApp {
+        background:
+          radial-gradient(circle at 12% 0%, rgba(34, 211, 238, 0.13), transparent 36%),
+          radial-gradient(circle at 88% 8%, rgba(251, 191, 36, 0.09), transparent 34%),
+          linear-gradient(180deg, #05080f 0%, #070c17 100%);
+        color: #e2e8f0;
+        font-family: 'Space Grotesk', sans-serif;
+      }
+      .block-container {padding-top: 0.65rem; padding-bottom: 1rem; max-width: 99%;}
+      .desk-hud {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.7rem;
+        padding: 0.55rem 0.95rem; margin-bottom: 0.55rem;
+        background: var(--bg-1); border: 1px solid var(--line); border-left: 3px solid var(--cyan);
+        border-radius: 10px;
+      }
+      .hud-title {font-family: 'JetBrains Mono', monospace; font-size: 0.98rem; font-weight: 700; letter-spacing: 0.08em;}
+      .hud-sub {font-family: 'JetBrains Mono', monospace; font-size: 0.73rem; color: #94a3b8;}
+      .hud-pill {
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; font-weight: 600;
+        padding: 0.22rem 0.58rem; border-radius: 999px; border: 1px solid rgba(34, 211, 238, 0.4);
+        background: rgba(15, 23, 42, 0.92); color: #22d3ee;
+      }
+      .hud-pill.bull {color: #34d399; border-color: rgba(16, 185, 129, 0.5);}
+      .hud-pill.bear {color: #fb7185; border-color: rgba(244, 63, 94, 0.5);}
+      .hud-pill.wait {color: #fcd34d; border-color: rgba(251, 191, 36, 0.5);}
+      div[data-testid="stMetric"] {
+        background: var(--bg-1); border: 1px solid var(--line); border-radius: 10px; padding: 0.4rem 0.65rem;
+      }
+      div[data-testid="stMetricLabel"] {font-family: 'JetBrains Mono', monospace; font-size: 0.68rem; color: #94a3b8;}
+      div[data-testid="stMetricValue"] {font-family: 'JetBrains Mono', monospace; font-size: 1.2rem; font-weight: 700;}
+      .stButton button {
+        background: linear-gradient(90deg, rgba(8, 145, 178, 0.35), rgba(37, 99, 235, 0.35));
+        border: 1px solid rgba(34, 211, 238, 0.5); color: #ecfeff;
+        font-family: 'JetBrains Mono', monospace; font-weight: 600; border-radius: 8px;
+      }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
 EMA_PERIODS = (9, 20, 33, 50, 100, 200)
-MTF_SPECS = {"1h": ("3mo", "1h"), "15m": ("1mo", "15m")}
+
+# Weights: H4 0.5% · H1 2% · M30 2% · M15 2% · M5 2% (normalized for score; 1% max account risk cap)
+MTF_SPECS = [
+    ("4h", "2y", "1h", 0.005, 0.10),
+    ("1h", "3mo", "1h", 0.020, 0.25),
+    ("30m", "1mo", "30m", 0.020, 0.20),
+    ("15m", "1mo", "15m", 0.020, 0.25),
+    ("5m", "5d", "5m", 0.020, 0.20),
+]
+
 RSS_FEEDS = [
     "https://feeds.content.dowjones.io/public/rss/mw_marketpulse",
     "https://www.fxstreet.com/rss/news",
@@ -56,6 +107,16 @@ def parse_spot_override(raw: str) -> float | None:
         return None
 
 
+def resample_4h(df_1h: pd.DataFrame) -> pd.DataFrame:
+    if df_1h.empty:
+        return pd.DataFrame()
+    return (
+        df_1h.resample("4h", label="left", closed="left")
+        .agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"})
+        .dropna(subset=["Open", "High", "Low", "Close"])
+    )
+
+
 def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
     close = out["Close"].astype(float)
@@ -77,7 +138,7 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def summarize_tf(label: str, df: pd.DataFrame, spot_override: float | None = None) -> dict:
+def summarize_tf(label: str, weight_pct: float, risk_cap_pct: float, df: pd.DataFrame, spot_override: float | None = None) -> dict:
     last = df.iloc[-1]
     prev = df.iloc[-2] if len(df) >= 2 else last
     px = float(spot_override) if spot_override else float(last["Close"])
@@ -111,6 +172,8 @@ def summarize_tf(label: str, df: pd.DataFrame, spot_override: float | None = Non
 
     return {
         "TF": label,
+        "Wt": f"{weight_pct:.1f}%",
+        "RiskCap": f"{risk_cap_pct:.2f}%",
         "Bias": bias,
         "Signal": sig,
         "EMA 9x20": cross,
@@ -118,8 +181,19 @@ def summarize_tf(label: str, df: pd.DataFrame, spot_override: float | None = Non
         "RSI vs Sig": f"{rsi:.1f} {'>' if rsi > rsi_sig else '<'} {rsi_sig:.1f}",
         "MACD Osc": f"{hist:+.2f} ({'↑' if hist >= prev_hist else '↓'})",
         "Bars": len(df),
-        "Last Bar (MYT)": df.index[-1].strftime("%d %b %H:%M"),
+        "Last (MYT)": df.index[-1].strftime("%d %b %H:%M"),
     }
+
+
+def weighted_mtf_score(rows: list[dict]) -> tuple[float, str]:
+    weight_map = {tf: w for tf, _, _, w, _ in MTF_SPECS}
+    total_w = sum(weight_map.values())
+    val_map = {"BULL BIAS": 1.0, "NEUTRAL": 0.0, "BEAR BIAS": -1.0}
+    num = sum(val_map.get(r["Bias"], 0.0) * weight_map.get(r["TF"], 0.0) for r in rows)
+    norm = num / total_w if total_w else 0.0
+    score_0_100 = round((norm + 1.0) * 50.0, 1)
+    edge = "BUY BIAS" if norm >= 0.25 else ("SELL BIAS" if norm <= -0.25 else "NEUTRAL")
+    return score_0_100, edge
 
 
 def session_status_myt(now_myt: datetime) -> list[dict]:
@@ -142,7 +216,7 @@ def session_status_myt(now_myt: datetime) -> list[dict]:
     ]
 
 
-@st.cache_data(ttl=30, show_spinner=False)
+@st.cache_data(ttl=AUTO_REFRESH_SECONDS, show_spinner=False)
 def fetch_ohlc(symbol: str, period: str, interval: str) -> pd.DataFrame:
     df = yf.Ticker(symbol).history(period=period, interval=interval)
     if df is None or df.empty or not {"Open", "High", "Low", "Close"}.issubset(df.columns):
@@ -156,7 +230,7 @@ def fetch_ohlc(symbol: str, period: str, interval: str) -> pd.DataFrame:
     return df
 
 
-@st.cache_data(ttl=30, show_spinner=False)
+@st.cache_data(ttl=AUTO_REFRESH_SECONDS, show_spinner=False)
 def fetch_fast_last(symbol: str) -> float | None:
     try:
         val = yf.Ticker(symbol).fast_info.get("lastPrice")
@@ -165,7 +239,7 @@ def fetch_fast_last(symbol: str) -> float | None:
         return None
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=AUTO_REFRESH_SECONDS, show_spinner=False)
 def fetch_headlines(limit: int = 6) -> list[dict]:
     items = []
     for url in RSS_FEEDS:
@@ -186,12 +260,32 @@ def fetch_headlines(limit: int = 6) -> list[dict]:
 
 def main() -> None:
     now_myt = datetime.now(MYT)
-    h1, h2, h3, h4 = st.columns([2.3, 1.0, 1.3, 0.9])
-    h1.markdown("### XAUUSD Radar · 1h/15m MTF")
-    focus_tf = h2.selectbox("Chart TF", ["15m", "1h"], index=0, label_visibility="collapsed")
+    if "last_sync_ts" not in st.session_state:
+        st.session_state.last_sync_ts = pytime.monotonic()
+
+    sessions = session_status_myt(now_myt)
+    active_sessions = [s["Session"] for s in sessions if s["Status"] == "ACTIVE"]
+    session_label = " / ".join(active_sessions) if active_sessions else ("WEEKEND" if now_myt.weekday() >= 5 else "STANDBY")
+
+    h1, h2, h3, h4, h5 = st.columns([2.2, 0.85, 1.15, 0.85, 0.85])
+    h1.markdown(
+        f"""
+        <div class="desk-hud">
+          <div>
+            <div class="hud-title">XAUUSD // QUANT DESK</div>
+            <div class="hud-sub">{now_myt.strftime('%d %b %Y · %H:%M:%S MYT')} · 5M AUTO-SYNC</div>
+          </div>
+          <div class="hud-pill">SESSION: {session_label}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    focus_tf = h2.selectbox("Chart TF", ["5m", "15m", "30m", "1h", "4h"], index=1, label_visibility="collapsed")
     spot_txt = h3.text_input("Spot Override", placeholder="e.g. 3647.06", label_visibility="collapsed")
-    if h4.button("Refresh", use_container_width=True):
+    auto_5m = h4.toggle("5m Auto", value=True)
+    if h5.button("SYNC NOW", use_container_width=True):
         st.cache_data.clear()
+        st.session_state.last_sync_ts = pytime.monotonic()
         st.rerun()
 
     spot_override = parse_spot_override(spot_txt)
@@ -199,52 +293,88 @@ def main() -> None:
         st.toast("Invalid spot override; using GC=F proxy.")
 
     mtf_frames, mtf_rows = {}, []
-    for tf_label, (period, interval) in MTF_SPECS.items():
+    raw_1h_for_4h = None
+    for tf_label, period, interval, weight, risk_cap in MTF_SPECS:
         raw = fetch_ohlc("GC=F", period, interval)
-        if not raw.empty:
+        if tf_label == "1h" and not raw.empty:
+            raw_1h_for_4h = raw
+        if tf_label == "4h":
+            raw = resample_4h(raw_1h_for_4h) if raw_1h_for_4h is not None else raw
+        if raw is not None and not raw.empty:
             ind = compute_indicators(raw)
             mtf_frames[tf_label] = ind
-            mtf_rows.append(summarize_tf(tf_label, ind, spot_override=spot_override))
+            mtf_rows.append(summarize_tf(tf_label, weight * 100.0, risk_cap, ind, spot_override=spot_override))
 
     if not mtf_frames:
         st.error("No GC=F data returned.")
         return
 
+    mtf_score, mtf_edge = weighted_mtf_score(mtf_rows)
+    pill_cls = "bull" if mtf_edge == "BUY BIAS" and mtf_score >= 70 else ("bear" if mtf_edge == "SELL BIAS" and mtf_score <= 30 else "wait")
+    mode_txt = "EXECUTION READY" if pill_cls in ("bull", "bear") else "CAPITAL PRESERVATION"
+
+    elapsed = pytime.monotonic() - st.session_state.last_sync_ts
+    remaining = max(0, int(AUTO_REFRESH_SECONDS - elapsed))
+    sync_status = f"NEXT SYNC: {remaining // 60}:{remaining % 60:02d}" if auto_5m else "AUTO-SYNC: PAUSED"
+
+    st.markdown(
+        f'<div class="desk-hud" style="padding:0.4rem 0.9rem; margin-bottom:0.5rem;">'
+        f'<span class="hud-sub">WEIGHTED MTF: <b>{mtf_score}/100 ({mtf_edge})</b> · WTS 0.5/2/2/2/2% · MAX RISK 1.00% · {sync_status}</span>'
+        f'<span class="hud-pill {pill_cls}">MODE: {mode_txt}</span>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+    st.dataframe(pd.DataFrame(mtf_rows), use_container_width=True, hide_index=True, height=215)
+
     fast_dxy = fetch_fast_last("DX-Y.NYB")
     fast_tnx = fetch_fast_last("^TNX")
-    focus_df = mtf_frames[focus_tf]
-    focus_row = next(r for r in mtf_rows if r["TF"] == focus_tf)
+    focus_df = mtf_frames.get(focus_tf) or next(iter(mtf_frames.values()))
+    focus_row = next((r for r in mtf_rows if r["TF"] == focus_tf), mtf_rows[0])
     px = spot_override if spot_override else float(focus_df.iloc[-1]["Close"])
 
-    st.dataframe(pd.DataFrame(mtf_rows), use_container_width=True, hide_index=True, height=112)
-
     k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Gold Ref", f"{px:.2f}", "Override" if spot_override else "GC=F proxy")
+    k1.metric("XAU / GC=F", f"{px:.2f}", "OVERRIDE" if spot_override else "PROXY")
     k2.metric("DXY", f"{fast_dxy:.3f}" if fast_dxy else "N/A")
     k3.metric("US10Y", f"{fast_tnx:.3f}" if fast_tnx else "N/A")
-    k4.metric("1h Signal", next((r["Signal"] for r in mtf_rows if r["TF"] == "1h"), "WAIT"), next((r["Bias"] for r in mtf_rows if r["TF"] == "1h"), "NEUTRAL"))
-    k5.metric("15m Signal", next((r["Signal"] for r in mtf_rows if r["TF"] == "15m"), "WAIT"), focus_row["RSI vs Sig"])
+    k4.metric(f"{focus_tf.upper()} SIGNAL", focus_row["Signal"], focus_row["Bias"])
+    k5.metric("RSI / MACD", focus_row["RSI vs Sig"], focus_row["MACD Osc"])
 
     ch_col, side_col = st.columns([2.6, 1.0])
     with ch_col:
         tail = focus_df.tail(180)
+        hist_colors = np.where(tail["MACD_HIST"] >= 0, "#10b981", "#f43f5e")
         fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.74, 0.26], vertical_spacing=0.03)
-        fig.add_trace(go.Candlestick(x=tail.index, open=tail["Open"], high=tail["High"], low=tail["Low"], close=tail["Close"], name="GC=F"), row=1, col=1)
-        for p, col in [(9, "#00e5ff"), (20, "#ffd54f"), (33, "#ff8a65"), (50, "#ba68c8"), (100, "#4dd0e1"), (200, "#ef5350")]:
-            fig.add_trace(go.Scatter(x=tail.index, y=tail[f"EMA_{p}"], mode="lines", name=f"EMA {p}", line=dict(width=1.1, color=col)), row=1, col=1)
-        fig.add_trace(go.Bar(x=tail.index, y=tail["MACD_HIST"], name="Hist", marker_color="#90caf9"), row=2, col=1)
-        fig.add_trace(go.Scatter(x=tail.index, y=tail["MACD"], mode="lines", name="MACD", line=dict(width=1.1)), row=2, col=1)
-        fig.add_trace(go.Scatter(x=tail.index, y=tail["MACD_SIG"], mode="lines", name="Sig", line=dict(width=1.0, dash="dot")), row=2, col=1)
-        fig.update_layout(height=410, margin=dict(l=6, r=6, t=22, b=6), xaxis_rangeslider_visible=False, template="plotly_dark", legend=dict(orientation="h", y=1.08))
+        fig.add_trace(
+            go.Candlestick(
+                x=tail.index, open=tail["Open"], high=tail["High"], low=tail["Low"], close=tail["Close"],
+                name="GC=F", increasing_line_color="#10b981", decreasing_line_color="#f43f5e",
+            ),
+            row=1, col=1,
+        )
+        for p, col in [(9, "#22d3ee"), (20, "#fbbf24"), (33, "#fb923c"), (50, "#c084fc"), (100, "#60a5fa"), (200, "#f43f5e")]:
+            fig.add_trace(go.Scatter(x=tail.index, y=tail[f"EMA_{p}"], mode="lines", name=f"EMA {p}", line=dict(width=1.15, color=col)), row=1, col=1)
+        fig.add_trace(go.Bar(x=tail.index, y=tail["MACD_HIST"], name="Hist", marker_color=hist_colors), row=2, col=1)
+        fig.add_trace(go.Scatter(x=tail.index, y=tail["MACD"], mode="lines", name="MACD", line=dict(width=1.2, color="#22d3ee")), row=2, col=1)
+        fig.add_trace(go.Scatter(x=tail.index, y=tail["MACD_SIG"], mode="lines", name="Sig", line=dict(width=1.0, dash="dot", color="#fbbf24")), row=2, col=1)
+        fig.update_layout(
+            height=415,
+            margin=dict(l=6, r=6, t=26, b=6),
+            xaxis_rangeslider_visible=False,
+            template="plotly_dark",
+            paper_bgcolor="rgba(9,15,28,0.75)",
+            plot_bgcolor="rgba(5,8,15,0.65)",
+            legend=dict(orientation="h", y=1.09, font=dict(size=10)),
+        )
         st.plotly_chart(fig, use_container_width=True)
 
     with side_col:
         last_bar = focus_df.iloc[-1]
-        ema_rows = [{"EMA": f"EMA {p}", "Val": f"{last_bar[f'EMA_{p}']:.2f}", "Pos": ">" if px > last_bar[f"EMA_{p}"] else "<"} for p in EMA_PERIODS]
+        ema_rows = [{"EMA": f"EMA {p}", "Val": f"{last_bar[f'EMA_{p}']:.2f}", "Pos": "▲" if px > last_bar[f"EMA_{p}"] else "▼"} for p in EMA_PERIODS]
         st.dataframe(pd.DataFrame(ema_rows), use_container_width=True, hide_index=True, height=235)
         st.dataframe(pd.DataFrame(session_status_myt(now_myt)), use_container_width=True, hide_index=True, height=145)
 
-    t1, t2, t3 = st.tabs(["Calendar", "Headlines", "Desk Note"])
+    t1, t2, t3 = st.tabs(["CALENDAR", "HEADLINES", "DESK NOTE"])
     with t1:
         cal_rows = [
             {
@@ -261,7 +391,14 @@ def main() -> None:
     with t2:
         st.dataframe(pd.DataFrame(fetch_headlines()), use_container_width=True, hide_index=True, height=135)
     with t3:
-        st.caption("Proxy feed (GC=F) may lag spot XAUUSD; max 1% risk, min 1:2 RR, confirm M5 structure.")
+        st.caption("Proxy feed (GC=F) may lag spot XAUUSD; max 1% total risk, min 1:2 RR, confirm M5 structure.")
+
+    if auto_5m:
+        pytime.sleep(min(remaining, 30))
+        if pytime.monotonic() - st.session_state.last_sync_ts >= AUTO_REFRESH_SECONDS:
+            st.cache_data.clear()
+            st.session_state.last_sync_ts = pytime.monotonic()
+        st.rerun()
 
 
 if __name__ == "__main__":
