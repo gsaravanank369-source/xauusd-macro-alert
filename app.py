@@ -113,6 +113,10 @@ def indicators(df):
     d["MACD"] = d.Close.ewm(span=12, adjust=False).mean() - d.Close.ewm(span=26, adjust=False).mean()
     d["Sig"] = d.MACD.ewm(span=9, adjust=False).mean()
     d["Hist"] = d.MACD - d.Sig
+    low, high = d.Low.rolling(14).min(), d.High.rolling(14).max()
+    raw = 100 * (d.Close - low) / (high - low).where(high > low)
+    d["K"] = raw.rolling(3).mean()
+    d["D"] = d.K.rolling(3).mean()
     return d
 
 
@@ -124,7 +128,7 @@ def analyse(d):
         stack = 1 if ribbon == sorted(ribbon, reverse=True) else -1 if ribbon == sorted(ribbon) else 0
     sign = lambda v: 1 if v > 0 else -1 if v < 0 else 0
     votes = [sign(x.E9 - x.E20), sign(x.Close - x.E200) if len(d) >= 200 else 0,
-             sign(x.RSI - x.RSIsig), sign(x.Hist), stack]
+             sign(x.K - x.D), sign(x.Hist), stack]
     s = sum(votes) / len(votes)
     above = d.E9 > d.E20
     flips = above.ne(above.shift()).iloc[1:].tail(3)
@@ -345,7 +349,7 @@ left, right = st.columns([1.7, 1])
 rows = []
 for tf, w in WEIGHTS.items():
     if tf not in mtf_frames:
-        rows.append([LABEL[tf], f"{w}%", "No data (WAIT)", "", "", "", "", "0"])
+        rows.append([LABEL[tf], f"{w}%", "No data (WAIT)", "", "", "", "", "", "0"])
         continue
     r, x = results[tf], mtf_frames[tf].iloc[-1]
     rows.append([LABEL[tf], f"{w}%",
@@ -353,8 +357,9 @@ for tf, w in WEIGHTS.items():
         tint(r["cross"], None if r["cross"] == "None" else r["cross"].startswith("Bull")),
         tint(r["stack"], None if r["stack"] == "Mixed" else r["stack"].startswith("Bull")),
         tint(f"{x.RSI:.1f} / {x.RSIsig:.1f}", bool(x.RSI > x.RSIsig)),
+        tint(f"{x.K:.1f} / {x.D:.1f}" + (" overbought" if x.K >= 80 else " oversold" if x.K <= 20 else ""), bool(x.K > x.D)),
         tint(f"{x.Hist:+.2f}", bool(x.Hist > 0)), len(mtf_frames[tf])])
-left.markdown(table(["Frame", "Weight", "Bias", "9×20 (3 bars)", "Ribbon", "RSI / signal", "MACD hist", "Bars"], rows),
+left.markdown(table(["Frame", "Weight", "Bias", "9×20 (3 bars)", "Ribbon", "RSI / signal", "Stoch %K / %D", "MACD hist", "Bars"], rows),
               unsafe_allow_html=True)
 last = focus_df.iloc[-1]
 right.markdown(table([f"{LABEL[shown_tf]} EMA", "Level", "Distance", "Price is"], [
@@ -365,8 +370,9 @@ right.markdown(table([f"{LABEL[shown_tf]} EMA", "Level", "Distance", "Price is"]
 # ---------- chart ----------
 view = focus_df.tail(120)
 x = view.index.tz_convert(MYT).strftime("%d %b %I:%M %p")
-fig = make_subplots(rows=1, cols=2, column_widths=[0.66, 0.34], horizontal_spacing=0.06,
-                    subplot_titles=(f"{LABEL[shown_tf]} price and EMA ribbon", "MACD 12, 26, 9"))
+fig = make_subplots(rows=2, cols=2, column_widths=[0.66, 0.34], horizontal_spacing=0.06, vertical_spacing=0.14,
+                    specs=[[{"rowspan": 2}, {}], [None, {}]],
+                    subplot_titles=(f"{LABEL[shown_tf]} price and EMA ribbon", "MACD 12, 26, 9", "Stochastic 14, 3, 3"))
 fig.add_trace(go.Candlestick(x=x, open=view.Open + offset, high=view.High + offset, low=view.Low + offset,
     close=view.Close + offset, name="Price", increasing_line_color=UP, decreasing_line_color=DOWN), 1, 1)
 for n, color in zip(EMAS, EMA_COLORS):
@@ -377,8 +383,13 @@ bars = [(UP if r else "#1C7F63") if h >= 0 else ("#8C3246" if r else DOWN) for h
 fig.add_trace(go.Bar(x=x, y=view.Hist, marker_color=bars, name="Histogram"), 1, 2)
 for col, color in (("MACD", CYAN), ("Sig", GOLD)):
     fig.add_trace(go.Scatter(x=x, y=view[col], name=col, line=dict(color=color, width=1.4)), 1, 2)
+for col, color, label in (("K", CYAN, "%K"), ("D", GOLD, "%D")):
+    fig.add_trace(go.Scatter(x=x, y=view[col], name=label, line=dict(color=color, width=1.4)), 2, 2)
+for level in (20, 80):
+    fig.add_hline(y=level, line_dash="dash", line_color=MUTE, line_width=1, row=2, col=2)
+fig.update_yaxes(range=[0, 100], row=2, col=2)
 fig.add_hline(y=price, line_dash="dot", line_color=GOLD, row=1, col=1)
-fig.update_layout(template="plotly_dark", height=430, margin=dict(l=8, r=8, t=30, b=8), hovermode="x unified",
+fig.update_layout(template="plotly_dark", height=500, margin=dict(l=8, r=8, t=30, b=8), hovermode="x unified",
     paper_bgcolor="rgba(255,255,255,0.02)", plot_bgcolor="rgba(0,0,0,0)", xaxis_rangeslider_visible=False,
     legend=dict(orientation="h", y=-0.14), font=dict(family="Manrope", color="#C9D1EA"))
 fig.update_xaxes(type="category", nticks=6, showgrid=False)
