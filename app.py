@@ -271,16 +271,46 @@ dxy, dxy_chg = daily("DX-Y.NYB")
 tny, tny_chg = daily("^TNX")
 
 
-def kpi(name, value, note, color):
-    return card(f'<span class="muted">{name}</span><b>{value}</b><span class="muted">{note}</span>', "kpi", color)
+def move(change, base):
+    if change is None or not base:
+        return tint("n/a", None)
+    pct = round(float(change / base * 100), 2)
+    arrow = "▲" if pct > 0 else "▼" if pct < 0 else "■"
+    return tint(f"{arrow} {abs(pct):.2f}%", None if pct == 0 else pct > 0)
 
+
+def kpi(name, value, delta, note, color):
+    return card(f'<span class="muted">{name}</span><b>{value}</b>'
+                f'<div>{delta}</div><span class="muted">{note}</span>', "kpi", color)
+
+
+# score as it stood one closed M5 bar ago
+prev_score = None
+if "5m" in mtf_frames:
+    cutoff = mtf_frames["5m"].index[-1]
+    total = 0
+    for t, d in mtf_frames.items():
+        older = d[d.index + pd.Timedelta(minutes=MINUTES[t]) <= cutoff]
+        if len(older) >= 35:
+            total += WEIGHTS[t] * analyse(older)["s"]
+    prev_score = 50 + 50 * total / sum(WEIGHTS.values())
+
+# risk change versus the previous selection
+if ss.get("risk_now") != risk:
+    ss.risk_before, ss.risk_now = ss.get("risk_now", risk), risk
 
 st.markdown('<div class="kpis">' +
-    kpi("Broker spot" if spot is not None else "Gold proxy GC=F", f"{price:,.2f}", f"{proxy - prev:+.2f} on day (futures)", GOLD) +
-    kpi("DXY", f"{dxy:.2f}" if dxy else "n/a", f"{dxy_chg:+.2f}, rising weighs on gold" if dxy else "feed unavailable", CYAN) +
-    kpi("US10Y yield", f"{tny:.3f}%" if tny else "n/a", f"{tny_chg * 100:+.1f} bp" if tny else "feed unavailable", "#B69CFF") +
-    kpi("Weighted score", f"{score:.1f}/100", "Long ≥70, short ≤30", mode_color) +
-    kpi("Total risk cap", f"{risk:.2f}%", "Hard cap 1.00%. Target 1:2 RR or better", UP) +
+    kpi("Broker spot" if spot is not None else "Gold proxy GC=F", f"{price:,.2f}",
+        move(proxy - prev, prev), f"{proxy - prev:+.2f} on day (futures)", GOLD) +
+    kpi("DXY", f"{dxy:.2f}" if dxy else "n/a", move(dxy_chg, dxy - dxy_chg if dxy else None),
+        f"{dxy_chg:+.2f}, rising weighs on gold" if dxy else "feed unavailable", CYAN) +
+    kpi("US10Y yield", f"{tny:.3f}%" if tny else "n/a", move(tny_chg, tny - tny_chg if tny else None),
+        f"{tny_chg * 100:+.1f} bp on day" if tny else "feed unavailable", "#B69CFF") +
+    kpi("Weighted score", f"{score:.1f}/100",
+        move(score - prev_score if prev_score is not None else None, 100),
+        "vs last M5 bar. Long ≥70, short ≤30", mode_color) +
+    kpi("Total risk cap", f"{risk:.2f}%", move(risk - ss.risk_before, ss.risk_before),
+        f"{risk * 100:.0f}% of 1.00% cap. 1:2 RR or better", UP) +
     "</div>", unsafe_allow_html=True)
 
 sess_html = ""
