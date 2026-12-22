@@ -46,18 +46,31 @@ RSS_FEEDS = {
 
 st.markdown(
     """<style>
-@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Manrope:wght@400;600;800&display=swap');
-.stApp{background:radial-gradient(900px 420px at 8% -5%,#2b21104d,transparent),radial-gradient(900px 500px at 100% 0,#0b3a5266,transparent),linear-gradient(#ffffff05 1px,transparent 1px) 0 0/100% 34px,#05060B;color:#E8ECF8;font-family:Manrope,sans-serif;animation:grid 12s linear infinite}
-@keyframes grid{to{background-position:0 0,0 0,0 340px,0 0}}
-.block-container{padding:2.6rem 1rem 1rem;max-width:1500px}header[data-testid="stHeader"]{background:transparent}
-.glass{background:linear-gradient(145deg,#ffffff0f,#ffffff04);border:1px solid #ffffff17;border-radius:14px;backdrop-filter:blur(16px);box-shadow:inset 0 1px #ffffff1c,0 12px 34px #0008;padding:10px 14px;margin-bottom:8px}
-.muted{color:#7F8AA8;font-size:12px}
-.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.kpi{border-top:2px solid var(--c)}.kpi b{display:block;font:700 23px 'Chakra Petch';color:var(--c)}
-.kpi:hover{transform:translateY(-4px);box-shadow:0 0 24px -6px var(--c)}
-.status-row{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
-.pill{border:1px solid #ffffff1f;border-radius:999px;padding:3px 9px;font-size:11px;background:#ffffff08}
-a{color:#62E6FF!important}@media(max-width:800px){.kpis{grid-template-columns:1fr}}
+@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@400;600;800&display=swap');
+.stApp{background:radial-gradient(900px 420px at 8% -5%,#2b21104d,transparent),radial-gradient(900px 500px at 100% 0,#0b3a5266,transparent),linear-gradient(#ffffff05 1px,transparent 1px) 0 0/100% 28px,#05060B;color:#E8ECF8;font-family:Manrope,sans-serif;animation:grid 12s linear infinite}
+@keyframes grid{to{background-position:0 0,0 0,0 280px,0 0}}
+.block-container{padding:1.4rem .75rem .75rem;max-width:1680px}
+header[data-testid="stHeader"]{background:transparent;height:2.2rem}
+.glass{background:linear-gradient(145deg,#ffffff0d,#ffffff03);border:1px solid #ffffff16;border-radius:10px;backdrop-filter:blur(14px);box-shadow:inset 0 1px #ffffff18,0 6px 18px #0007;padding:6px 10px;margin-bottom:6px}
+.muted{color:#7F8AA8;font-size:11px;line-height:1.25}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px}
+.kpi{border-top:2px solid var(--c);padding:6px 10px;margin-bottom:0}
+.kpi-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.kpi b{display:inline-block;font:700 18px/1.15 'Chakra Petch',monospace;color:var(--c);font-variant-numeric:tabular-nums}
+.kpi-delta{font:700 12px/1.15 'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi:hover{transform:translateY(-2px);box-shadow:0 0 18px -6px var(--c)}
+.status-row{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 6px}
+.pill{border:1px solid #ffffff1c;border-radius:6px;padding:1px 6px;font:500 10px/1.3 'JetBrains Mono',monospace;background:#ffffff06;white-space:nowrap}
+.news-list{display:flex;flex-direction:column;gap:0}
+.news-row{display:grid;grid-template-columns:112px 76px minmax(0,1fr);align-items:baseline;gap:8px;padding:4px 2px;border-bottom:1px solid #ffffff0d;font-size:12px;line-height:1.3}
+.news-row:last-child{border-bottom:none}
+.news-row:hover{background:#ffffff06}
+.news-time,.news-src{font:500 10.5px/1.25 'JetBrains Mono',monospace;color:#7F8AA8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.news-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:11px}
+a{color:#62E6FF!important;text-decoration:none}a:hover{text-decoration:underline}
+[data-testid="stExpander"] summary{padding-top:4px!important;padding-bottom:4px!important;font-size:12px!important}
+@media(max-width:900px){.kpis{grid-template-columns:1fr}.news-row{grid-template-columns:92px 64px minmax(0,1fr);gap:6px;font-size:11.5px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>""",
     unsafe_allow_html=True,
@@ -180,9 +193,9 @@ def gold_quote_with_fallback(cache_bucket=0):
         note = "spot proxy" if sym == "XAUUSD=X" else f"{label}, not spot"
         if not live.empty:
             last = float(live["Close"].iloc[-1])
-            bar_myt = live.index[-1].tz_convert(MYT).strftime("%d %b %I:%M %p")
-            note += f". Last bar {bar_myt} MYT"
-        fallback_note = "" if idx == 0 else f" (fallback from {primary_sym})"
+            bar_myt = live.index[-1].tz_convert(MYT).strftime("%d %b %H:%M")
+            note += f" · bar {bar_myt} MYT"
+        fallback_note = "" if idx == 0 else f" ←{primary_sym}"
         return f"Gold {sym}{fallback_note}", last, prev, note
     return f"Gold {primary_sym}", None, None, "all gold proxies unavailable"
 
@@ -240,7 +253,7 @@ def headlines(cache_bucket=0):
             failed.append(source)
 
     out.sort(key=lambda row: row[0].timestamp() if pd.notna(row[0]) else 0.0, reverse=True)
-    return out[:18], failed
+    return out[:24], failed
 
 
 def kpi(name, last, prev, fmt, color, note):
@@ -250,24 +263,30 @@ def kpi(name, last, prev, fmt, color, note):
         value = fmt.format(last)
         pct = round((last / prev - 1) * 100, 2) if prev else 0.0
         arrow, tone = ("▲", UP) if pct > 0 else ("▼", DOWN) if pct < 0 else ("■", MUTE)
-        delta = f'<span style="color:{tone}">{arrow} {abs(pct):.2f}%</span>' if prev else ""
+        delta = f'<span class="kpi-delta" style="color:{tone}">{arrow} {abs(pct):.2f}%</span>' if prev else ""
     return card(
-        f'<span class="muted">{name}</span><b>{value}</b>'
-        f'<div>{delta}</div><span class="muted">{note}</span>',
+        f'<div class="kpi-top"><span class="muted">{html.escape(name)}</span>{delta}</div>'
+        f'<b>{value}</b>'
+        f'<div class="muted">{html.escape(note)}</div>',
         "kpi",
         color,
     )
 
 
-def _render_dashboard(refresh_sec: int, force_tick: int):
+def _render_dashboard(refresh_sec: int, force_tick: int, show_guards: bool, source_filter: str):
     now_myt = pd.Timestamp.now(tz=MYT)
     cache_bucket = int(pytime.time() // max(refresh_sec, 30)) + force_tick
 
-    top_l, top_r = st.columns([3, 1])
+    top_l, top_r = st.columns([5, 1])
     with top_l:
-        st.caption(f"Last synced: {now_myt:%d %b %Y %I:%M:%S %p} MYT · Auto-refresh: {refresh_sec}s")
+        st.markdown(
+            f'<div class="toolbar"><span class="muted">'
+            f'Synced <b>{now_myt:%d %b %H:%M:%S} MYT</b> · Auto {refresh_sec}s · Compact analysis mode'
+            f'</span></div>',
+            unsafe_allow_html=True,
+        )
     with top_r:
-        if st.button("Refresh now", use_container_width=True):
+        if st.button("Refresh", use_container_width=True):
             st.session_state["force_tick"] = st.session_state.get("force_tick", 0) + 1
             for entry in guard_store().values():
                 entry["tried"] = 0.0
@@ -280,13 +299,13 @@ def _render_dashboard(refresh_sec: int, force_tick: int):
     st.markdown(
         '<div class="kpis">'
         + kpi(gold_title, gold, gold_prev, "{:,.2f}", GOLD, gold_note)
-        + kpi("DXY", *quote("DX-Y.NYB", cache_bucket=cache_bucket), "{:.2f}", CYAN, "Rising weighs on gold")
+        + kpi("DXY", *quote("DX-Y.NYB", cache_bucket=cache_bucket), "{:.2f}", CYAN, "Inverse macro pressure")
         + kpi(
-            "US10Y yield",
+            "US10Y",
             *quote("^TNX", cache_bucket=cache_bucket),
             "{:.3f}%",
             VIOLET,
-            "Change is relative to prior yield",
+            "Relative to prior close",
         )
         + "</div>",
         unsafe_allow_html=True,
@@ -294,65 +313,85 @@ def _render_dashboard(refresh_sec: int, force_tick: int):
 
     snapshot = guard_snapshot()
     degraded = [row for row in snapshot if row[1] not in ("ok", "idle")]
-    pills = "".join(
-        f'<span class="pill" style="border-color:{tone}55;color:{tone}">'
-        f"{html.escape(key)}: {html.escape(state)}"
-        + (f" ({html.escape(err)})" if err else "")
-        + "</span>"
-        for key, state, tone, _, err in snapshot
-    )
-    st.markdown(
-        f'<div class="status-row">{pills or "<span class=pill>Guard: no calls yet</span>"}</div>',
-        unsafe_allow_html=True,
-    )
-    if degraded:
-        with st.expander(f"Guard diagnostics ({len(degraded)} degraded/backing off)", expanded=False):
-            st.dataframe(
-                [
-                    {"key": key, "status": state, "fails": fails, "last_error": err}
-                    for key, state, _, fails, err in snapshot
-                ],
-                use_container_width=True,
-                hide_index=True,
-            )
+    if show_guards or degraded:
+        pills = "".join(
+            f'<span class="pill" style="border-color:{tone}55;color:{tone}">'
+            f"{html.escape(key.replace('yf:', '').replace('rss:', ''))}: {html.escape(state)}"
+            + (f" ({html.escape(err)})" if err else "")
+            + "</span>"
+            for key, state, tone, _, err in snapshot
+        )
+        st.markdown(
+            f'<div class="status-row">{pills or "<span class=pill>Guard: idle</span>"}</div>',
+            unsafe_allow_html=True,
+        )
+        if degraded:
+            with st.expander(f"Guard diagnostics ({len(degraded)})", expanded=False):
+                st.dataframe(
+                    [
+                        {"key": key, "status": state, "fails": fails, "last_error": err}
+                        for key, state, _, fails, err in snapshot
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
 
     items, failed = headlines(cache_bucket=cache_bucket)
-    st.caption(
-        "Unconfirmed context from RSS. Never a trade signal."
-        + (f" Unavailable: {', '.join(failed)}." if failed else "")
-    )
+    if source_filter != "All":
+        items = [row for row in items if row[3] == source_filter]
+
+    fail_note = f" · Down: {', '.join(failed)}" if failed else ""
+    st.caption(f"RSS context ({len(items)} items, unconfirmed){fail_note}")
+
     rows_html = []
     for stamp, title, link, src in items:
-        when_str = stamp.tz_convert(MYT).strftime("%d %b %I:%M %p") if pd.notna(stamp) else "Time unknown"
+        when_str = stamp.tz_convert(MYT).strftime("%d %b %H:%M") if pd.notna(stamp) else "-- -- --:--"
+        safe_title = html.escape(title)
         link_html = (
-            f'<a href="{html.escape(link)}" target="_blank" rel="noopener noreferrer">{html.escape(title)}</a>'
+            f'<a href="{html.escape(link)}" target="_blank" rel="noopener noreferrer" title="{safe_title}">{safe_title}</a>'
             if link.startswith("http")
-            else html.escape(title)
+            else f'<span title="{safe_title}">{safe_title}</span>'
         )
         rows_html.append(
-            f'<div><span class="muted">{when_str}, {html.escape(src)}, unconfirmed</span><br>{link_html}</div>'
+            f'<div class="news-row">'
+            f'<span class="news-time">{when_str}</span>'
+            f'<span class="news-src">{html.escape(src)}</span>'
+            f'<span class="news-title">{link_html}</span>'
+            f'</div>'
         )
     st.markdown(
-        card("".join(rows_html) or "No headlines returned. They will retry automatically."),
+        card(f'<div class="news-list">{"".join(rows_html) or "<div class=muted>No headlines returned.</div>"}</div>'),
         unsafe_allow_html=True,
     )
 
 
 def main():
-    with st.expander("Auto-refresh settings", expanded=False):
-        auto_refresh = st.toggle("Enable auto-refresh", value=True)
-        refresh_sec = st.select_slider(
-            "Interval (seconds)",
-            options=[30, 60, 120, 300, 600],
-            value=DEFAULT_REFRESH,
-        )
+    with st.expander("Controls & Auto-refresh", expanded=False):
+        c1, c2, c3, c4 = st.columns([1.2, 2, 1.4, 1.2])
+        with c1:
+            auto_refresh = st.toggle("Auto-refresh", value=True)
+        with c2:
+            refresh_sec = st.select_slider(
+                "Interval (s)",
+                options=[30, 60, 120, 300, 600],
+                value=DEFAULT_REFRESH,
+            )
+        with c3:
+            source_filter = st.selectbox("Source", ["All", *RSS_FEEDS.keys()], index=0)
+        with c4:
+            show_guards = st.toggle("Guard pills", value=False)
 
     force_tick = st.session_state.get("force_tick", 0)
     interval = refresh_sec if auto_refresh else None
 
     @st.fragment(run_every=interval)
     def live_dashboard():
-        _render_dashboard(refresh_sec=refresh_sec, force_tick=force_tick)
+        _render_dashboard(
+            refresh_sec=refresh_sec,
+            force_tick=force_tick,
+            show_guards=show_guards,
+            source_filter=source_filter,
+        )
 
     live_dashboard()
 
