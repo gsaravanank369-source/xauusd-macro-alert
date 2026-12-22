@@ -19,12 +19,12 @@ st.set_page_config(
 
 MYT = pytz.timezone("Asia/Kuala_Lumpur")
 GOLD, CYAN, VIOLET, UP, DOWN, MUTE = (
-    "#F2C66D",
-    "#62E6FF",
-    "#B69CFF",
-    "#3EF0B0",
-    "#FF5C7A",
-    "#7F8AA8",
+    "#F5C451",
+    "#38BDF8",
+    "#A78BFA",
+    "#22C55E",
+    "#F43F5E",
+    "#64748B",
 )
 UA = {"User-Agent": "Mozilla/5.0"}
 DEFAULT_REFRESH = 300
@@ -44,46 +44,104 @@ RSS_FEEDS = {
     "Investing": "https://www.investing.com/rss/news_11.rss",
 }
 
+SOURCE_COLORS = {
+    "Google News": "#38BDF8",
+    "FXStreet": "#F5C451",
+    "Investing": "#A78BFA",
+}
+
 st.markdown(
     """<style>
-@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@400;600;800&display=swap');
-.stApp{background:radial-gradient(900px 420px at 8% -5%,#2b21104d,transparent),radial-gradient(900px 500px at 100% 0,#0b3a5266,transparent),linear-gradient(#ffffff05 1px,transparent 1px) 0 0/100% 28px,#05060B;color:#E8ECF8;font-family:Manrope,sans-serif;animation:grid 12s linear infinite}
-@keyframes grid{to{background-position:0 0,0 0,0 280px,0 0}}
-.block-container{padding:1.4rem .75rem .75rem;max-width:1680px}
-header[data-testid="stHeader"]{background:transparent;height:2.2rem}
-.glass{background:linear-gradient(145deg,#ffffff0d,#ffffff03);border:1px solid #ffffff16;border-radius:10px;backdrop-filter:blur(14px);box-shadow:inset 0 1px #ffffff18,0 6px 18px #0007;padding:6px 10px;margin-bottom:6px}
-.muted{color:#7F8AA8;font-size:11px;line-height:1.25}
-.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px}
-.kpi{border-top:2px solid var(--c);padding:6px 10px;margin-bottom:0}
-.kpi-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-.kpi b{display:inline-block;font:700 18px/1.15 'Chakra Petch',monospace;color:var(--c);font-variant-numeric:tabular-nums}
-.kpi-delta{font:700 12px/1.15 'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
-.kpi:hover{transform:translateY(-2px);box-shadow:0 0 18px -6px var(--c)}
-.status-row{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 6px}
-.pill{border:1px solid #ffffff1c;border-radius:6px;padding:1px 6px;font:500 10px/1.3 'JetBrains Mono',monospace;background:#ffffff06;white-space:nowrap}
-.news-list{display:flex;flex-direction:column;gap:0}
-.news-row{display:grid;grid-template-columns:112px 76px minmax(0,1fr);align-items:baseline;gap:8px;padding:4px 2px;border-bottom:1px solid #ffffff0d;font-size:12px;line-height:1.3}
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
+.stApp{
+  background:
+    radial-gradient(1100px 360px at 12% -8%, rgba(245,196,81,.09), transparent 60%),
+    radial-gradient(900px 340px at 92% -6%, rgba(56,189,248,.08), transparent 58%),
+    #070A0F;
+  color:#E2E8F0;
+  font-family:'Inter',system-ui,sans-serif;
+}
+.block-container{padding:1.1rem .9rem 1rem;max-width:1720px}
+header[data-testid="stHeader"]{background:transparent;height:2rem}
+.desk-bar{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
+  background:#0D121B;border:1px solid #1E293B;border-radius:8px;
+  padding:7px 12px;margin-bottom:8px;
+}
+.desk-brand{display:flex;align-items:center;gap:10px;font-family:'IBM Plex Mono',monospace;font-size:12px}
+.desk-title{font-weight:700;letter-spacing:.06em;color:#F8FAFC;text-transform:uppercase}
+.live-dot{width:7px;height:7px;border-radius:50%;background:#22C55E;box-shadow:0 0 8px #22C55E;display:inline-block}
+.live-dot.paused{background:#64748B;box-shadow:none}
+.desk-meta{color:#94A3B8;font-family:'IBM Plex Mono',monospace;font-size:11px;font-variant-numeric:tabular-nums}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.kpi{
+  position:relative;overflow:hidden;
+  background:linear-gradient(180deg,#111722 0%,#0C1119 100%);
+  border:1px solid #1E293B;border-left:3px solid var(--c);
+  border-radius:8px;padding:9px 12px;
+}
+.kpi-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.kpi-name{font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:600;color:#CBD5E1;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi-delta{font-family:'IBM Plex Mono',monospace;font-size:11.5px;font-weight:700;padding:1px 6px;border-radius:4px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi-val{font-family:'IBM Plex Mono',monospace;font-size:22px;font-weight:700;line-height:1.15;color:var(--c);font-variant-numeric:tabular-nums}
+.kpi-note{color:#64748B;font-size:11px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guard-strip{
+  display:flex;align-items:center;flex-wrap:wrap;gap:5px;
+  background:#0B0F17;border:1px solid #1A2332;border-radius:7px;
+  padding:5px 8px;margin-bottom:8px;
+}
+.guard-lbl{font-family:'IBM Plex Mono',monospace;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#64748B;margin-right:2px}
+.pill{
+  display:inline-flex;align-items:center;gap:5px;
+  border:1px solid #243044;border-radius:5px;padding:2px 7px;
+  font-family:'IBM Plex Mono',monospace;font-size:10.5px;background:#101724;white-space:nowrap;
+}
+.pill-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
+.tape-wrap{
+  background:#0B0F17;border:1px solid #1E293B;border-radius:8px;overflow:hidden;
+}
+.tape-head{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:6px 12px;background:#101622;border-bottom:1px solid #1E293B;
+  font-family:'IBM Plex Mono',monospace;font-size:11px;color:#94A3B8;
+}
+.news-row{
+  display:grid;grid-template-columns:96px 96px minmax(0,1fr);align-items:center;gap:10px;
+  padding:5px 12px;border-bottom:1px solid #131B29;font-size:12.5px;line-height:1.35;
+}
+.news-row:nth-child(even){background:#0D131D}
 .news-row:last-child{border-bottom:none}
-.news-row:hover{background:#ffffff06}
-.news-time,.news-src{font:500 10.5px/1.25 'JetBrains Mono',monospace;color:#7F8AA8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.news-row:hover{background:#162033}
+.news-time{font-family:'IBM Plex Mono',monospace;font-size:11px;color:#64748B;font-variant-numeric:tabular-nums;white-space:nowrap}
+.src-badge{
+  display:inline-block;text-align:center;padding:1px 6px;border-radius:4px;
+  font-family:'IBM Plex Mono',monospace;font-size:10px;font-weight:600;
+  border:1px solid var(--sc-b);color:var(--sc);background:var(--sc-bg);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
 .news-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:11px}
-a{color:#62E6FF!important;text-decoration:none}a:hover{text-decoration:underline}
-[data-testid="stExpander"] summary{padding-top:4px!important;padding-bottom:4px!important;font-size:12px!important}
-@media(max-width:900px){.kpis{grid-template-columns:1fr}.news-row{grid-template-columns:92px 64px minmax(0,1fr);gap:6px;font-size:11.5px}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+a{color:#E2E8F0!important;text-decoration:none}
+a:hover{color:#38BDF8!important;text-decoration:underline;text-underline-offset:2px}
+[data-testid="stExpander"]{background:#0D121B!important;border:1px solid #1E293B!important;border-radius:8px!important;margin-bottom:8px!important}
+[data-testid="stExpander"] summary{padding:6px 12px!important;font-family:'IBM Plex Mono',monospace!important;font-size:11.5px!important;color:#CBD5E1!important}
+div.stButton > button{
+  background:#131C2B!important;color:#E2E8F0!important;border:1px solid #2A3A52!important;
+  border-radius:6px!important;font-family:'IBM Plex Mono',monospace!important;font-size:11.5px!important;
+  padding:4px 10px!important;min-height:30px!important;
+}
+div.stButton > button:hover{border-color:#F5C451!important;color:#F5C451!important}
+@media(max-width:900px){
+  .kpis{grid-template-columns:1fr}
+  .news-row{grid-template-columns:76px 78px minmax(0,1fr);gap:6px;padding:6px 8px;font-size:12px}
+}
 </style>""",
     unsafe_allow_html=True,
 )
 
 
-def card(body, cls="", color=GOLD):
-    return f'<div class="glass {cls}" style="--c:{color}">{body}</div>'
-
-
 @st.cache_resource
 def guard_store():
-    return {}  # shared across browser tabs on this server
+    return {}
 
 
 def guarded(key, fetch, min_gap=MIN_GAP):
@@ -114,7 +172,7 @@ def guarded(key, fetch, min_gap=MIN_GAP):
         entry.update(data=data, fails=0, until=0.0, last_err="")
     except Exception as exc:
         entry["fails"] += 1
-        wait = min(3600, 300 * (2 ** min(entry["fails"] - 1, 4)))  # 5, 10, 20, 40, 60 min
+        wait = min(3600, 300 * (2 ** min(entry["fails"] - 1, 4)))
         response = getattr(exc, "response", None)
         retry_hdr = response.headers.get("Retry-After", "") if response is not None else ""
         retry_sec = int(retry_hdr) if retry_hdr.isdigit() else 0
@@ -141,7 +199,7 @@ def guard_snapshot(prefixes=None):
         if rem_wait > 0:
             state, tone = f"backoff {int(rem_wait // 60)}m {int(rem_wait % 60)}s", DOWN
         elif fails > 0:
-            state, tone = f"retry ready (fails={fails})", GOLD
+            state, tone = f"retry (x{fails})", GOLD
         elif rem_gap > 0 and not has_data:
             state, tone = f"gap {int(rem_gap)}s", MUTE
         elif has_data:
@@ -196,8 +254,8 @@ def gold_quote_with_fallback(cache_bucket=0):
             bar_myt = live.index[-1].tz_convert(MYT).strftime("%d %b %H:%M")
             note += f" · bar {bar_myt} MYT"
         fallback_note = "" if idx == 0 else f" ←{primary_sym}"
-        return f"Gold {sym}{fallback_note}", last, prev, note
-    return f"Gold {primary_sym}", None, None, "all gold proxies unavailable"
+        return f"GOLD · {sym}{fallback_note}", last, prev, note
+    return f"GOLD · {primary_sym}", None, None, "all gold proxies unavailable"
 
 
 def fetch_feed_bytes(url):
@@ -258,35 +316,59 @@ def headlines(cache_bucket=0):
 
 def kpi(name, last, prev, fmt, color, note):
     if last is None:
-        value, delta, note = "n/a", "", "feed unavailable"
+        value, delta_html, note = "n/a", "", "feed unavailable"
     else:
         value = fmt.format(last)
-        pct = round((last / prev - 1) * 100, 2) if prev else 0.0
-        arrow, tone = ("▲", UP) if pct > 0 else ("▼", DOWN) if pct < 0 else ("■", MUTE)
-        delta = f'<span class="kpi-delta" style="color:{tone}">{arrow} {abs(pct):.2f}%</span>' if prev else ""
-    return card(
-        f'<div class="kpi-top"><span class="muted">{html.escape(name)}</span>{delta}</div>'
-        f'<b>{value}</b>'
-        f'<div class="muted">{html.escape(note)}</div>',
-        "kpi",
-        color,
+        if prev:
+            pct = (last / prev - 1) * 100
+            if pct > 0:
+                arrow, tone, bg = "▲", UP, "rgba(34,197,94,.14)"
+            elif pct < 0:
+                arrow, tone, bg = "▼", DOWN, "rgba(244,63,94,.14)"
+            else:
+                arrow, tone, bg = "■", MUTE, "rgba(100,116,139,.14)"
+            delta_html = (
+                f'<span class="kpi-delta" style="color:{tone};background:{bg}">'
+                f"{arrow} {abs(pct):.2f}%</span>"
+            )
+        else:
+            delta_html = ""
+    return (
+        f'<div class="kpi" style="--c:{color}">'
+        f'<div class="kpi-top"><span class="kpi-name">{html.escape(name)}</span>{delta_html}</div>'
+        f'<div class="kpi-val">{value}</div>'
+        f'<div class="kpi-note">{html.escape(note)}</div>'
+        f"</div>"
     )
 
 
-def _render_dashboard(refresh_sec: int, force_tick: int, show_guards: bool, source_filter: str):
+def _source_badge(src):
+    base = SOURCE_COLORS.get(src, "#94A3B8")
+    return (
+        f'<span class="src-badge" style="--sc:{base};--sc-b:{base}55;--sc-bg:{base}18">'
+        f"{html.escape(src)}</span>"
+    )
+
+
+def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, show_guards: bool, source_filter: str):
     now_myt = pd.Timestamp.now(tz=MYT)
     cache_bucket = int(pytime.time() // max(refresh_sec, 30)) + force_tick
 
-    top_l, top_r = st.columns([5, 1])
-    with top_l:
+    dot_cls = "" if auto_refresh else " paused"
+    mode_txt = f"AUTO {refresh_sec}s" if auto_refresh else "PAUSED"
+    bar_l, bar_r = st.columns([6, 1])
+    with bar_l:
         st.markdown(
-            f'<div class="toolbar"><span class="muted">'
-            f'Synced <b>{now_myt:%d %b %H:%M:%S} MYT</b> · Auto {refresh_sec}s · Compact analysis mode'
-            f'</span></div>',
+            f'<div class="desk-bar">'
+            f'<div class="desk-brand"><span class="live-dot{dot_cls}"></span>'
+            f'<span class="desk-title">XAUUSD Macro Desk</span>'
+            f'<span class="desk-meta">MYT</span></div>'
+            f'<div class="desk-meta">SYNC {now_myt:%d %b %H:%M:%S} · {mode_txt}</div>'
+            f"</div>",
             unsafe_allow_html=True,
         )
-    with top_r:
-        if st.button("Refresh", use_container_width=True):
+    with bar_r:
+        if st.button("↻ Sync", use_container_width=True):
             st.session_state["force_tick"] = st.session_state.get("force_tick", 0) + 1
             for entry in guard_store().values():
                 entry["tried"] = 0.0
@@ -299,14 +381,8 @@ def _render_dashboard(refresh_sec: int, force_tick: int, show_guards: bool, sour
     st.markdown(
         '<div class="kpis">'
         + kpi(gold_title, gold, gold_prev, "{:,.2f}", GOLD, gold_note)
-        + kpi("DXY", *quote("DX-Y.NYB", cache_bucket=cache_bucket), "{:.2f}", CYAN, "Inverse macro pressure")
-        + kpi(
-            "US10Y",
-            *quote("^TNX", cache_bucket=cache_bucket),
-            "{:.3f}%",
-            VIOLET,
-            "Relative to prior close",
-        )
+        + kpi("DXY · DOLLAR INDEX", *quote("DX-Y.NYB", cache_bucket=cache_bucket), "{:.2f}", CYAN, "Inverse macro pressure")
+        + kpi("US10Y · TREASURY", *quote("^TNX", cache_bucket=cache_bucket), "{:.3f}%", VIOLET, "Relative to prior close")
         + "</div>",
         unsafe_allow_html=True,
     )
@@ -316,20 +392,21 @@ def _render_dashboard(refresh_sec: int, force_tick: int, show_guards: bool, sour
     if show_guards or degraded:
         pills = "".join(
             f'<span class="pill" style="border-color:{tone}55;color:{tone}">'
+            f'<span class="pill-dot" style="background:{tone}"></span>'
             f"{html.escape(key.replace('yf:', '').replace('rss:', ''))}: {html.escape(state)}"
-            + (f" ({html.escape(err)})" if err else "")
+            + (f" · {html.escape(err)}" if err else "")
             + "</span>"
             for key, state, tone, _, err in snapshot
         )
         st.markdown(
-            f'<div class="status-row">{pills or "<span class=pill>Guard: idle</span>"}</div>',
+            f'<div class="guard-strip"><span class="guard-lbl">Feeds</span>{pills or "<span class=desk-meta>idle</span>"}</div>',
             unsafe_allow_html=True,
         )
         if degraded:
-            with st.expander(f"Guard diagnostics ({len(degraded)})", expanded=False):
+            with st.expander(f"Feed Diagnostics ({len(degraded)} degraded)", expanded=False):
                 st.dataframe(
                     [
-                        {"key": key, "status": state, "fails": fails, "last_error": err}
+                        {"feed": key, "status": state, "fails": fails, "error": err}
                         for key, state, _, fails, err in snapshot
                     ],
                     use_container_width=True,
@@ -340,9 +417,7 @@ def _render_dashboard(refresh_sec: int, force_tick: int, show_guards: bool, sour
     if source_filter != "All":
         items = [row for row in items if row[3] == source_filter]
 
-    fail_note = f" · Down: {', '.join(failed)}" if failed else ""
-    st.caption(f"RSS context ({len(items)} items, unconfirmed){fail_note}")
-
+    down_txt = f" · <span style='color:{DOWN}'>DOWN: {', '.join(failed)}</span>" if failed else ""
     rows_html = []
     for stamp, title, link, src in items:
         when_str = stamp.tz_convert(MYT).strftime("%d %b %H:%M") if pd.notna(stamp) else "-- -- --:--"
@@ -355,12 +430,16 @@ def _render_dashboard(refresh_sec: int, force_tick: int, show_guards: bool, sour
         rows_html.append(
             f'<div class="news-row">'
             f'<span class="news-time">{when_str}</span>'
-            f'<span class="news-src">{html.escape(src)}</span>'
+            f"{_source_badge(src)}"
             f'<span class="news-title">{link_html}</span>'
-            f'</div>'
+            f"</div>"
         )
+
     st.markdown(
-        card(f'<div class="news-list">{"".join(rows_html) or "<div class=muted>No headlines returned.</div>"}</div>'),
+        f'<div class="tape-wrap">'
+        f'<div class="tape-head"><span>HEADLINE TAPE · UNCONFIRMED RSS ({len(items)})</span><span>{down_txt}</span></div>'
+        f'{"".join(rows_html) or "<div class=news-row><span class=news-time>--</span><span>-</span><span class=news-title>No headlines returned.</span></div>"}'
+        f"</div>",
         unsafe_allow_html=True,
     )
 
@@ -388,6 +467,7 @@ def main():
     def live_dashboard():
         _render_dashboard(
             refresh_sec=refresh_sec,
+            auto_refresh=auto_refresh,
             force_tick=force_tick,
             show_guards=show_guards,
             source_filter=source_filter,
