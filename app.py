@@ -50,6 +50,13 @@ SOURCE_COLORS = {
     "Investing": "#A78BFA",
 }
 
+MACRO_TAGS = [
+    ("RATE/FED", ("fed", "fomc", "rate", "yield", "treasury", "inflation", "cpi", "pce")),
+    ("OIL/ENERGY", ("oil", "crude", "opec", "lng", "gas", "tanker")),
+    ("DXY/FX", ("dxy", "dollar", "usd", "yen", "eur")),
+    ("GEO", ("war", "strike", "attack", "tariff", "sanction", "gaza", "iraq", "libya")),
+]
+
 st.markdown(
     """<style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
@@ -68,7 +75,7 @@ header[data-testid="stHeader"]{background:transparent;height:2rem}
   background:#0D121B;border:1px solid #1E293B;border-radius:8px;
   padding:7px 12px;margin-bottom:8px;
 }
-.desk-brand{display:flex;align-items:center;gap:10px;font-family:'IBM Plex Mono',monospace;font-size:12px}
+.desk-brand{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-family:'IBM Plex Mono',monospace;font-size:12px}
 .desk-title{font-weight:700;letter-spacing:.06em;color:#F8FAFC;text-transform:uppercase}
 .live-dot{width:7px;height:7px;border-radius:50%;background:#22C55E;box-shadow:0 0 8px #22C55E;display:inline-block}
 .live-dot.paused{background:#64748B;box-shadow:none}
@@ -101,12 +108,12 @@ header[data-testid="stHeader"]{background:transparent;height:2rem}
   background:#0B0F17;border:1px solid #1E293B;border-radius:8px;overflow:hidden;
 }
 .tape-head{
-  display:flex;align-items:center;justify-content:space-between;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
   padding:6px 12px;background:#101622;border-bottom:1px solid #1E293B;
   font-family:'IBM Plex Mono',monospace;font-size:11px;color:#94A3B8;
 }
 .news-row{
-  display:grid;grid-template-columns:96px 96px minmax(0,1fr);align-items:center;gap:10px;
+  display:grid;grid-template-columns:92px 92px 78px minmax(0,1fr);align-items:center;gap:8px;
   padding:5px 12px;border-bottom:1px solid #131B29;font-size:12.5px;line-height:1.35;
 }
 .news-row:nth-child(even){background:#0D131D}
@@ -117,6 +124,12 @@ header[data-testid="stHeader"]{background:transparent;height:2rem}
   display:inline-block;text-align:center;padding:1px 6px;border-radius:4px;
   font-family:'IBM Plex Mono',monospace;font-size:10px;font-weight:600;
   border:1px solid var(--sc-b);color:var(--sc);background:var(--sc-bg);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.tag-badge{
+  display:inline-block;text-align:center;padding:1px 5px;border-radius:4px;
+  font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:600;
+  border:1px solid #243044;color:#94A3B8;background:#101724;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .news-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -132,7 +145,8 @@ div.stButton > button{
 div.stButton > button:hover{border-color:#F5C451!important;color:#F5C451!important}
 @media(max-width:900px){
   .kpis{grid-template-columns:1fr}
-  .news-row{grid-template-columns:76px 78px minmax(0,1fr);gap:6px;padding:6px 8px;font-size:12px}
+  .news-row{grid-template-columns:72px 74px minmax(0,1fr);gap:6px;padding:6px 8px;font-size:12px}
+  .tag-badge{display:none}
 }
 </style>""",
     unsafe_allow_html=True,
@@ -254,8 +268,8 @@ def gold_quote_with_fallback(cache_bucket=0):
             bar_myt = live.index[-1].tz_convert(MYT).strftime("%d %b %H:%M")
             note += f" · bar {bar_myt} MYT"
         fallback_note = "" if idx == 0 else f" ←{primary_sym}"
-        return f"GOLD · {sym}{fallback_note}", last, prev, note
-    return f"GOLD · {primary_sym}", None, None, "all gold proxies unavailable"
+        return f"GOLD · {sym}{fallback_note}", last, prev, note, sym
+    return f"GOLD · {primary_sym}", None, None, "all gold proxies unavailable", primary_sym
 
 
 def fetch_feed_bytes(url):
@@ -350,6 +364,57 @@ def _source_badge(src):
     )
 
 
+def _headline_tag(title: str) -> str:
+    low = title.lower()
+    for tag, words in MACRO_TAGS:
+        if any(w in low for w in words):
+            return tag
+    return "FLOW"
+
+
+def _macro_bias_summary(gold, gold_prev, dxy, dxy_prev, tn, tn_prev):
+    if None in (gold, gold_prev, dxy, dxy_prev, tn, tn_prev):
+        return "AWAITING FEEDS", MUTE, "Partial macro series; check feed pills."
+    g_chg = (gold / gold_prev - 1) * 100
+    d_chg = (dxy / dxy_prev - 1) * 100
+    y_chg = tn - tn_prev
+    headwinds = int(d_chg > 0.05) + int(y_chg > 0.02)
+    if headwinds == 2 and g_chg < 0:
+        return "USD + YIELD HEADWIND", DOWN, f"DXY {d_chg:+.2f}% & 10Y {y_chg:+.3f} weighing on XAU"
+    if headwinds == 0 and g_chg > 0:
+        return "MACRO TAILWIND", UP, f"Soft USD/yields supporting XAU ({g_chg:+.2f}%)"
+    return "MIXED / DIVERGENT", GOLD, f"XAU {g_chg:+.2f}% · DXY {d_chg:+.2f}% · 10Y {y_chg:+.3f}"
+
+
+def _sparkline_svg(series: pd.Series, stroke: str = GOLD) -> str:
+    vals = [float(v) for v in series.tail(48).dropna()]
+    if len(vals) < 2:
+        return '<span class="desk-meta">no intraday series</span>'
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    w, h = 220, 32
+    pts = [
+        f"{(i / (len(vals) - 1)) * (w - 4) + 2:.1f},{h - 4 - ((v - lo) / span) * (h - 8):.1f}"
+        for i, v in enumerate(vals)
+    ]
+    return (
+        f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" style="display:block">'
+        f'<polyline fill="none" stroke="{stroke}" stroke-width="1.75" points="{" ".join(pts)}"/>'
+        f"</svg>"
+    )
+
+
+def _reset_guards_and_caches():
+    st.session_state["force_tick"] = st.session_state.get("force_tick", 0) + 1
+    for entry in guard_store().values():
+        entry["tried"] = 0.0
+        entry["until"] = 0.0
+        entry["fails"] = 0
+        entry["last_err"] = ""
+    history.clear()
+    headlines.clear()
+
+
 def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, show_guards: bool, source_filter: str):
     now_myt = pd.Timestamp.now(tz=MYT)
     cache_bucket = int(pytime.time() // max(refresh_sec, 30)) + force_tick
@@ -369,39 +434,61 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         )
     with bar_r:
         if st.button("↻ Sync", use_container_width=True):
-            st.session_state["force_tick"] = st.session_state.get("force_tick", 0) + 1
-            for entry in guard_store().values():
-                entry["tried"] = 0.0
-                entry["until"] = 0.0
-            history.clear()
-            headlines.clear()
+            _reset_guards_and_caches()
             st.rerun()
 
-    gold_title, gold, gold_prev, gold_note = gold_quote_with_fallback(cache_bucket=cache_bucket)
+    gold_title, gold, gold_prev, gold_note, gold_sym = gold_quote_with_fallback(cache_bucket=cache_bucket)
+    dxy_last, dxy_prev = quote("DX-Y.NYB", cache_bucket=cache_bucket)
+    tn_last, tn_prev = quote("^TNX", cache_bucket=cache_bucket)
+
     st.markdown(
         '<div class="kpis">'
         + kpi(gold_title, gold, gold_prev, "{:,.2f}", GOLD, gold_note)
-        + kpi("DXY · DOLLAR INDEX", *quote("DX-Y.NYB", cache_bucket=cache_bucket), "{:.2f}", CYAN, "Inverse macro pressure")
-        + kpi("US10Y · TREASURY", *quote("^TNX", cache_bucket=cache_bucket), "{:.3f}%", VIOLET, "Relative to prior close")
+        + kpi("DXY · DOLLAR INDEX", dxy_last, dxy_prev, "{:.2f}", CYAN, "Inverse macro pressure")
+        + kpi("US10Y · TREASURY", tn_last, tn_prev, "{:.3f}%", VIOLET, "Relative to prior close")
         + "</div>",
+        unsafe_allow_html=True,
+    )
+
+    bias_lbl, bias_col, bias_note = _macro_bias_summary(
+        gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev
+    )
+    gold_5m = history(gold_sym, "5m", "5d", cache_bucket=cache_bucket)
+    hi_5m = f"{gold_5m['Close'].tail(48).max():,.2f}" if not gold_5m.empty else "n/a"
+    lo_5m = f"{gold_5m['Close'].tail(48).min():,.2f}" if not gold_5m.empty else "n/a"
+    st.markdown(
+        f'<div class="desk-bar">'
+        f'<div class="desk-brand"><span class="pill-dot" style="background:{bias_col}"></span>'
+        f'<span style="color:{bias_col};font-weight:700">{html.escape(bias_lbl)}</span>'
+        f'<span class="desk-meta">{html.escape(bias_note)}</span></div>'
+        f'<div class="desk-brand">'
+        f'<span class="desk-meta">4H RANGE {lo_5m} – {hi_5m}</span>'
+        f'{_sparkline_svg(gold_5m["Close"] if not gold_5m.empty else pd.Series(dtype=float), GOLD)}'
+        f"</div></div>",
         unsafe_allow_html=True,
     )
 
     snapshot = guard_snapshot()
     degraded = [row for row in snapshot if row[1] not in ("ok", "idle")]
     if show_guards or degraded:
-        pills = "".join(
-            f'<span class="pill" style="border-color:{tone}55;color:{tone}">'
-            f'<span class="pill-dot" style="background:{tone}"></span>'
-            f"{html.escape(key.replace('yf:', '').replace('rss:', ''))}: {html.escape(state)}"
-            + (f" · {html.escape(err)}" if err else "")
-            + "</span>"
-            for key, state, tone, _, err in snapshot
-        )
-        st.markdown(
-            f'<div class="guard-strip"><span class="guard-lbl">Feeds</span>{pills or "<span class=desk-meta>idle</span>"}</div>',
-            unsafe_allow_html=True,
-        )
+        g_col, r_col = st.columns([6, 1])
+        with g_col:
+            pills = "".join(
+                f'<span class="pill" style="border-color:{tone}55;color:{tone}">'
+                f'<span class="pill-dot" style="background:{tone}"></span>'
+                f"{html.escape(key.replace('yf:', '').replace('rss:', ''))}: {html.escape(state)}"
+                + (f" · {html.escape(err)}" if err else "")
+                + "</span>"
+                for key, state, tone, _, err in snapshot
+            )
+            st.markdown(
+                f'<div class="guard-strip"><span class="guard-lbl">Feeds</span>{pills or "<span class=desk-meta>idle</span>"}</div>',
+                unsafe_allow_html=True,
+            )
+        with r_col:
+            if st.button("Reset guards", use_container_width=True):
+                _reset_guards_and_caches()
+                st.rerun()
         if degraded:
             with st.expander(f"Feed Diagnostics ({len(degraded)} degraded)", expanded=False):
                 st.dataframe(
@@ -413,15 +500,43 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
                     hide_index=True,
                 )
 
+    f_col1, f_col2 = st.columns([2.4, 3.6])
+    with f_col1:
+        topic_filter = st.radio(
+            "Tape lens",
+            ["All", "Macro/Rates", "Oil/Geo", "Gold/FX"],
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+    with f_col2:
+        query_txt = (
+            st.text_input(
+                "Filter headlines",
+                placeholder="Filter tape (e.g. Fed, CPI, oil, $3,600)...",
+                label_visibility="collapsed",
+            )
+            .strip()
+            .lower()
+        )
+
     items, failed = headlines(cache_bucket=cache_bucket)
     if source_filter != "All":
         items = [row for row in items if row[3] == source_filter]
+    if topic_filter == "Macro/Rates":
+        items = [row for row in items if _headline_tag(row[1]) in ("RATE/FED", "DXY/FX")]
+    elif topic_filter == "Oil/Geo":
+        items = [row for row in items if _headline_tag(row[1]) in ("OIL/ENERGY", "GEO")]
+    elif topic_filter == "Gold/FX":
+        items = [row for row in items if any(k in row[1].lower() for k in ("gold", "xau", "bullion", "silver"))]
+    if query_txt:
+        items = [row for row in items if query_txt in row[1].lower() or query_txt in row[3].lower()]
 
     down_txt = f" · <span style='color:{DOWN}'>DOWN: {', '.join(failed)}</span>" if failed else ""
     rows_html = []
     for stamp, title, link, src in items:
         when_str = stamp.tz_convert(MYT).strftime("%d %b %H:%M") if pd.notna(stamp) else "-- -- --:--"
         safe_title = html.escape(title)
+        tag = _headline_tag(title)
         link_html = (
             f'<a href="{html.escape(link)}" target="_blank" rel="noopener noreferrer" title="{safe_title}">{safe_title}</a>'
             if link.startswith("http")
@@ -431,6 +546,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             f'<div class="news-row">'
             f'<span class="news-time">{when_str}</span>'
             f"{_source_badge(src)}"
+            f'<span class="tag-badge">{html.escape(tag)}</span>'
             f'<span class="news-title">{link_html}</span>'
             f"</div>"
         )
@@ -438,7 +554,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     st.markdown(
         f'<div class="tape-wrap">'
         f'<div class="tape-head"><span>HEADLINE TAPE · UNCONFIRMED RSS ({len(items)})</span><span>{down_txt}</span></div>'
-        f'{"".join(rows_html) or "<div class=news-row><span class=news-time>--</span><span>-</span><span class=news-title>No headlines returned.</span></div>"}'
+        f'{"".join(rows_html) or "<div class=news-row><span class=news-time>--</span><span>-</span><span>-</span><span class=news-title>No headlines match the current filter.</span></div>"}'
         f"</div>",
         unsafe_allow_html=True,
     )
