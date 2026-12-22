@@ -47,6 +47,12 @@ GOLD_TICKERS = [
     ("IAU", "IAU ETF proxy"),
 ]
 
+OIL_TICKERS = [
+    ("CL=F", "WTI Crude"),
+    ("BZ=F", "Brent Crude"),
+    ("USO", "USO ETF proxy"),
+]
+
 RSS_FEEDS = {
     "Google News": "https://news.google.com/rss/search?q=gold+XAUUSD+when:2d&hl=en-US&gl=US&ceid=US:en",
     "FXStreet": "https://www.fxstreet.com/rss/news",
@@ -149,7 +155,7 @@ header[data-testid="stHeader"]{background:transparent;height:1.8rem}
 .kpi-icon{font-size:18px;color:#E879F9;margin-bottom:3px;line-height:1}
 .kpi-num{font-family:'IBM Plex Mono',monospace;font-size:21px;font-weight:700;color:#F472B6;font-variant-numeric:tabular-nums;line-height:1.15}
 .kpi-lbl{font-size:11px;color:#E2E8F0;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.kpi-sub{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--muted);margin-top:2px}
+.kpi-sub{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .bi-table-wrap{
   background:var(--card);border:1.5px solid var(--line);border-radius:10px;overflow:hidden;
   box-shadow:0 12px 28px rgba(0,0,0,.42);
@@ -330,6 +336,23 @@ def gold_quote_with_fallback(cache_bucket=0):
     return f"GOLD · {primary_sym}", None, None, "all gold proxies unavailable", primary_sym
 
 
+def oil_quote_with_fallback(cache_bucket=0):
+    primary_sym, primary_lbl = OIL_TICKERS[0]
+    for idx, (sym, label) in enumerate(OIL_TICKERS):
+        last, prev = quote(sym, cache_bucket=cache_bucket)
+        if last is None:
+            continue
+        live = history(sym, "5m", "5d", cache_bucket=cache_bucket)
+        note = label
+        if not live.empty:
+            last = float(live["Close"].iloc[-1])
+            bar_myt = live.index[-1].tz_convert(MYT).strftime("%d %b %I:%M %p")
+            note += f" · {bar_myt}"
+        fallback_note = "" if idx == 0 else f" ←{primary_sym}"
+        return f"OIL · {sym}{fallback_note}", last, prev, note
+    return f"OIL · {primary_sym}", None, None, f"{primary_lbl} unavailable"
+
+
 def fetch_feed_bytes(url):
     resp = requests.get(url, headers=UA, timeout=(3.0, 6.0))
     resp.raise_for_status()
@@ -482,18 +505,19 @@ def _fmt_pct(last, prev):
     return f"{arrow} {abs(pct):.2f}%", tone
 
 
-def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev):
+def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev):
     vals = [
         max(0.05, abs((gold / gold_prev - 1) * 100)) if (gold and gold_prev) else 1.0,
         max(0.05, abs((dxy / dxy_prev - 1) * 100)) if (dxy and dxy_prev) else 1.0,
         max(0.05, abs(tn - tn_prev)) if (tn is not None and tn_prev is not None) else 1.0,
+        max(0.05, abs((oil / oil_prev - 1) * 100)) if (oil and oil_prev) else 1.0,
     ]
     fig = go.Figure(
         go.Pie(
-            labels=["XAU Move", "DXY Move", "10Y Shift"],
+            labels=["XAU Move", "DXY Move", "10Y Shift", "Oil Move"],
             values=vals,
             hole=0.68,
-            marker=dict(colors=["#E879F9", "#A855F7", "#6D28D9"], line=dict(color="#161024", width=2)),
+            marker=dict(colors=["#E879F9", "#A855F7", "#6D28D9", "#38BDF8"], line=dict(color="#161024", width=2)),
             textinfo="percent",
             textfont=dict(color="#F5F3FF", size=11, family="IBM Plex Mono"),
             hovertemplate="%{label}: %{value:.3f}<extra></extra>",
@@ -505,7 +529,7 @@ def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev):
         margin=dict(l=8, r=8, t=6, b=6),
         height=205,
         showlegend=True,
-        legend=dict(orientation="h", y=-0.12, x=0.5, xanchor="center", font=dict(color="#CBD5E1", size=10)),
+        legend=dict(orientation="h", y=-0.14, x=0.5, xanchor="center", font=dict(color="#CBD5E1", size=10)),
         annotations=[dict(text="Macro Mix", x=0.5, y=0.5, font=dict(size=12, color="#E9D5FF"), showarrow=False)],
     )
     return fig
@@ -606,13 +630,12 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     gold_title, gold, gold_prev, gold_note, gold_sym = gold_quote_with_fallback(cache_bucket=cache_bucket)
     dxy_last, dxy_prev = quote("DX-Y.NYB", cache_bucket=cache_bucket)
     tn_last, tn_prev = quote("^TNX", cache_bucket=cache_bucket)
-    spot_proxy, _ = quote("XAUUSD=X", cache_bucket=cache_bucket)
-    basis_val = (gold - spot_proxy) if (gold is not None and spot_proxy is not None) else None
+    oil_title, oil_last, oil_prev, oil_note = oil_quote_with_fallback(cache_bucket=cache_bucket)
 
     g_pct, g_col = _fmt_pct(gold, gold_prev)
     d_pct, d_col = _fmt_pct(dxy_last, dxy_prev)
     y_pct, y_col = _fmt_pct(tn_last, tn_prev)
-    b_txt = f"{basis_val:+.2f}" if basis_val is not None else "n/a"
+    o_pct, o_col = _fmt_pct(oil_last, oil_prev)
 
     gold_5m = history(gold_sym, "5m", "5d", cache_bucket=cache_bucket)
     items, failed = headlines(cache_bucket=cache_bucket)
@@ -662,13 +685,13 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             f'<div class="kpi-cell"><div class="kpi-icon">⚜️</div><div class="kpi-num">{f"{gold:,.2f}" if gold else "n/a"}</div><div class="kpi-lbl">{html.escape(gold_title)}</div><div class="kpi-sub" style="color:{g_col}">{g_pct}</div></div>'
             f'<div class="kpi-cell"><div class="kpi-icon">💵</div><div class="kpi-num">{f"{dxy_last:.2f}" if dxy_last else "n/a"}</div><div class="kpi-lbl">DXY Index</div><div class="kpi-sub" style="color:{d_col}">{d_pct}</div></div>'
             f'<div class="kpi-cell"><div class="kpi-icon">📉</div><div class="kpi-num">{f"{tn_last:.3f}%" if tn_last else "n/a"}</div><div class="kpi-lbl">US 10Y Yield</div><div class="kpi-sub" style="color:{y_col}">{y_pct}</div></div>'
-            f'<div class="kpi-cell"><div class="kpi-icon">⚖️</div><div class="kpi-num">{html.escape(b_txt)}</div><div class="kpi-lbl">GC vs Spot Basis</div><div class="kpi-sub">{html.escape(gold_note[:24])}</div></div>'
+            f'<div class="kpi-cell"><div class="kpi-icon">🛢️</div><div class="kpi-num">{f"${oil_last:,.2f}" if oil_last else "n/a"}</div><div class="kpi-lbl">{html.escape(oil_title)}</div><div class="kpi-sub" style="color:{o_col}">{o_pct} · {html.escape(oil_note[:16])}</div></div>'
             "</div></div>",
             unsafe_allow_html=True,
         )
     with top_c:
         st.markdown('<div class="bi-panel" style="height:262px"><div class="bi-panel-title">Macro Volatility Mix</div>', unsafe_allow_html=True)
-        st.plotly_chart(_donut_chart(gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev), use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(_donut_chart(gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev, oil_last, oil_prev), use_container_width=True, config={"displayModeBar": False})
         st.markdown("</div>", unsafe_allow_html=True)
     with top_r:
         st.markdown('<div class="bi-panel" style="height:262px"><div class="bi-panel-title"><span>XAU Trend (MYT)</span>', unsafe_allow_html=True)
