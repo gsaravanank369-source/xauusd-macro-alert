@@ -92,7 +92,7 @@ st.markdown(
     radial-gradient(820px 340px at 20% 95%, rgba(217,70,239,.10), transparent 60%),
     linear-gradient(180deg,#100B1B 0%,#0B0713 100%);
   color:var(--ink);
-  font-family:'Space Grotesk',system-ui,sans-serif;
+  font-family:'Space Grotesk','Inter',system-ui,sans-serif;
 }
 .block-container{padding:.85rem .9rem 1.15rem;max-width:1780px}
 header[data-testid="stHeader"]{background:transparent;height:1.8rem}
@@ -173,7 +173,7 @@ table.bi-grid tbody tr.row-med{background:rgba(232,121,249,.07);box-shadow:inset
 table.bi-grid tbody tr:nth-child(even):not(.row-high):not(.row-med){background:rgba(36,24,62,.45)}
 table.bi-grid tbody tr:hover{background:rgba(192,132,252,.18)}
 table.bi-grid tbody td{padding:7px 12px;vertical-align:middle}
-.col-time{width:102px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C4B5FD;white-space:nowrap}
+.col-time{width:136px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C4B5FD;white-space:nowrap}
 .col-imp{width:92px;white-space:nowrap}
 .col-src{width:104px;white-space:nowrap}
 .col-tag{width:96px;white-space:nowrap}
@@ -216,11 +216,15 @@ div.stButton > button:hover{border-color:#F0ABFC!important;color:#F0ABFC!importa
 }
 @media(max-width:760px){
   th.col-tag,td.col-tag{display:none}
-  .col-time{width:82px;font-size:10px}
+  .col-time{width:118px;font-size:10px}
 }
 </style>""",
     unsafe_allow_html=True,
 )
+
+
+def _fmt_myt_ampm(stamp: pd.Timestamp) -> str:
+    return stamp.tz_convert(MYT).strftime("%d %b %I:%M %p") if pd.notna(stamp) else "-- -- --:-- --"
 
 
 @st.cache_resource
@@ -319,7 +323,7 @@ def gold_quote_with_fallback(cache_bucket=0):
         note = "spot proxy (not QNDA)" if sym == "XAUUSD=X" else f"{label} · proxy"
         if not live.empty:
             last = float(live["Close"].iloc[-1])
-            bar_myt = live.index[-1].tz_convert(MYT).strftime("%d %b %H:%M")
+            bar_myt = live.index[-1].tz_convert(MYT).strftime("%d %b %I:%M %p")
             note += f" · {bar_myt} MYT"
         fallback_note = "" if idx == 0 else f" ←{primary_sym}"
         return f"GOLD · {sym}{fallback_note}", last, prev, note, sym
@@ -520,7 +524,7 @@ def _lollipop_trend(df_5m: pd.DataFrame, mode: str):
         grp = s.resample("1d").last().dropna().tail(14)
     else:
         grp = s.tail(24)
-    x_lbl = [ts.strftime("%d %H:%M") if mode != "D" else ts.strftime("%d %b") for ts in grp.index]
+    x_lbl = [ts.strftime("%d %I:%M %p") if mode != "D" else ts.strftime("%d %b") for ts in grp.index]
     y_val = [float(v) for v in grp.values]
     base = min(y_val) * 0.999 if y_val else 0
 
@@ -585,7 +589,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             f'<div class="bi-top">'
             f'<div class="bi-title-wrap"><span class="bi-title">Performance</span>'
             f'<span class="bi-pill">XAUUSD · {html.escape(sess_lbl)}</span></div>'
-            f'<div class="bi-meta">MYT {now_myt:%d %b %H:%M:%S} · {"AUTO "+str(refresh_sec)+"s" if auto_refresh else "PAUSED"}</div>'
+            f'<div class="bi-meta">MYT {now_myt:%d %b %I:%M:%S %p} · {"AUTO "+str(refresh_sec)+"s" if auto_refresh else "PAUSED"}</div>'
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -613,7 +617,6 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     gold_5m = history(gold_sym, "5m", "5d", cache_bucket=cache_bucket)
     items, failed = headlines(cache_bucket=cache_bucket)
 
-    # Top Today's News Impact Highlight Banner
     today_scored = []
     for stamp, title, link, src in items:
         level, col, bg, bias, bias_col, reason, is_today = _news_impact(title, stamp, now_myt)
@@ -625,8 +628,8 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     today_cnt = sum(1 for r in today_scored if r[11])
 
     cards_html = []
-    for _, stamp, title, link, src, level, col, bg, bias, bias_col, reason, is_today in top_3:
-        when_str = stamp.tz_convert(MYT).strftime("%d %b %H:%M") if pd.notna(stamp) else "--"
+    for _, stamp, title, link, src, level, col, bg, bias, bias_col, reason, _ in top_3:
+        when_str = _fmt_myt_ampm(stamp)
         card_cls = "impact-card high" if level == "HIGH" else ("impact-card bull" if bias == "XAU TAILWIND" else "impact-card")
         safe_title = html.escape(title)
         hl_html = f'<a href="{html.escape(link)}" target="_blank" rel="noopener noreferrer">{safe_title}</a>' if link.startswith("http") else safe_title
@@ -724,7 +727,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         rows_html = []
         for stamp, title, link, src in filtered[:24]:
             level, col, bg, bias, _, _, _ = _news_impact(title, stamp, now_myt)
-            when_str = stamp.tz_convert(MYT).strftime("%d %b %H:%M") if pd.notna(stamp) else "-- -- --:--"
+            when_str = _fmt_myt_ampm(stamp)
             safe_title = html.escape(title)
             tag = _headline_tag(title)
             row_cls = ' class="row-high"' if level == "HIGH" else (' class="row-med"' if level == "MED" else "")
