@@ -60,11 +60,18 @@ SOURCE_COLORS = {
 }
 
 MACRO_TAGS = [
-    ("RATE/FED", ("fed", "fomc", "rate", "yield", "treasury", "inflation", "cpi", "pce")),
+    ("RATE/FED", ("fed", "fomc", "rate", "yield", "treasury", "inflation", "cpi", "pce", "hike", "cut")),
     ("OIL/ENERGY", ("oil", "crude", "opec", "lng", "gas", "tanker")),
     ("DXY/FX", ("dxy", "dollar", "usd", "yen", "eur")),
-    ("GEO", ("war", "strike", "attack", "tariff", "sanction", "gaza", "iraq", "libya")),
+    ("GEO", ("war", "strike", "attack", "tariff", "sanction", "gaza", "iraq", "libya", "demilitarisation")),
 ]
+
+HIGH_IMPACT_WORDS = (
+    "fed", "fomc", "cpi", "pce", "inflation", "rate hike", "rate cut", "payroll", "nfp",
+    "tariff", "war", "strike", "attack", "tanker", "opec", "sanction", "yield", "treasury",
+)
+BULLISH_GOLD_WORDS = ("safe haven", "geopolitical", "strike", "attack", "tariff", "cut", "dovish", "war")
+BEARISH_GOLD_WORDS = ("hike", "hawkish", "hotter inflation", "losses", "dips", "yields rise", "stronger dollar")
 
 st.markdown(
     """<style>
@@ -101,6 +108,28 @@ header[data-testid="stHeader"]{background:transparent;height:1.8rem}
   border:1px solid rgba(232,121,249,.45);color:#F5D0FE;background:rgba(168,85,247,.16);
 }
 .bi-meta{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.impact-banner{
+  background:linear-gradient(90deg,rgba(45,19,84,.95),rgba(24,14,48,.96),rgba(66,18,64,.88));
+  border:1.5px solid #A855F7;border-radius:10px;
+  padding:10px 14px;margin-bottom:10px;
+  box-shadow:0 0 0 1px rgba(240,171,252,.12) inset,0 10px 26px rgba(0,0,0,.42);
+}
+.impact-head{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
+  margin-bottom:8px;font-family:'IBM Plex Mono',monospace;font-size:11.5px;
+}
+.impact-title{font-weight:700;letter-spacing:.06em;color:#F5D0FE;text-transform:uppercase}
+.impact-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.impact-card{
+  background:rgba(14,9,27,.78);border:1px solid rgba(192,132,252,.32);border-radius:8px;
+  padding:8px 10px;min-width:0;
+}
+.impact-card.high{border-color:rgba(251,113,133,.65);box-shadow:0 0 14px rgba(251,113,133,.12)}
+.impact-card.bull{border-color:rgba(52,211,153,.6);box-shadow:0 0 14px rgba(52,211,153,.1)}
+.impact-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;font-family:'IBM Plex Mono',monospace;font-size:10px}
+.impact-badge{padding:1px 6px;border-radius:4px;font-weight:700;letter-spacing:.04em}
+.impact-hl{font-size:12px;font-weight:600;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.impact-why{font-size:10.5px;color:#C4B5FD;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bi-panel{
   background:var(--card);border:1.5px solid var(--line);border-radius:10px;
   padding:11px 13px;margin-bottom:10px;
@@ -139,19 +168,26 @@ table.bi-grid thead th{
   text-align:left;padding:8px 12px;border-bottom:1px solid rgba(192,132,252,.35);
 }
 table.bi-grid tbody tr{border-bottom:1px solid rgba(126,58,242,.22)}
-table.bi-grid tbody tr:nth-child(even){background:rgba(36,24,62,.45)}
-table.bi-grid tbody tr:hover{background:rgba(192,132,252,.14)}
+table.bi-grid tbody tr.row-high{background:rgba(251,113,133,.11);box-shadow:inset 3px 0 0 #FB7185}
+table.bi-grid tbody tr.row-med{background:rgba(232,121,249,.07);box-shadow:inset 3px 0 0 #E879F9}
+table.bi-grid tbody tr:nth-child(even):not(.row-high):not(.row-med){background:rgba(36,24,62,.45)}
+table.bi-grid tbody tr:hover{background:rgba(192,132,252,.18)}
 table.bi-grid tbody td{padding:7px 12px;vertical-align:middle}
-.col-time{width:106px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C4B5FD;white-space:nowrap}
-.col-src{width:108px;white-space:nowrap}
-.col-tag{width:98px;white-space:nowrap}
+.col-time{width:102px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C4B5FD;white-space:nowrap}
+.col-imp{width:92px;white-space:nowrap}
+.col-src{width:104px;white-space:nowrap}
+.col-tag{width:96px;white-space:nowrap}
+.imp-pill{
+  display:inline-block;text-align:center;min-width:74px;padding:2px 6px;border-radius:4px;
+  font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:700;letter-spacing:.03em;
+}
 .src-badge{
-  display:inline-block;text-align:center;min-width:86px;padding:2px 7px;border-radius:4px;
+  display:inline-block;text-align:center;min-width:84px;padding:2px 7px;border-radius:4px;
   font-family:'IBM Plex Mono',monospace;font-size:10px;font-weight:600;
   border:1px solid var(--sc-b);color:var(--sc);background:var(--sc-bg);
 }
 .tag-badge{
-  display:inline-block;text-align:center;min-width:78px;padding:2px 6px;border-radius:4px;
+  display:inline-block;text-align:center;min-width:76px;padding:2px 6px;border-radius:4px;
   font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:600;
   border:1px solid rgba(192,132,252,.35);color:#F3E8FF;background:rgba(126,58,242,.28);
 }
@@ -175,9 +211,12 @@ div.stButton > button{
   border-radius:7px!important;font-family:'IBM Plex Mono',monospace!important;font-size:11.5px!important;
 }
 div.stButton > button:hover{border-color:#F0ABFC!important;color:#F0ABFC!important}
+@media(max-width:960px){
+  .impact-grid{grid-template-columns:1fr}
+}
 @media(max-width:760px){
   th.col-tag,td.col-tag{display:none}
-  .col-time{width:84px;font-size:10px}
+  .col-time{width:82px;font-size:10px}
 }
 </style>""",
     unsafe_allow_html=True,
@@ -190,25 +229,15 @@ def guard_store():
 
 
 def guarded(key, fetch, min_gap=MIN_GAP):
-    """Rate-limit requests, back off exponentially on errors, and retain last good data."""
     store = guard_store()
     entry = store.setdefault(
         key,
-        {
-            "data": None,
-            "tried": 0.0,
-            "fails": 0,
-            "until": 0.0,
-            "min_gap": float(min_gap),
-            "last_err": "",
-        },
+        {"data": None, "tried": 0.0, "fails": 0, "until": 0.0, "min_gap": float(min_gap), "last_err": ""},
     )
     entry["min_gap"] = float(min_gap)
     now = pytime.time()
-
     if now < entry["until"] or (entry["tried"] and now - entry["tried"] < entry["min_gap"]):
         return entry["data"]
-
     entry["tried"] = now
     try:
         data = fetch()
@@ -227,7 +256,6 @@ def guarded(key, fetch, min_gap=MIN_GAP):
 
 
 def guard_snapshot(prefixes=None):
-    """Return current guard states for UI pills and diagnostics."""
     now = pytime.time()
     rows = []
     for key, entry in sorted(guard_store().items()):
@@ -240,7 +268,6 @@ def guard_snapshot(prefixes=None):
         fails = entry.get("fails", 0)
         data = entry.get("data")
         has_data = data is not None and len(data) > 0
-
         if rem_wait > 0:
             state, tone = f"backoff {int(rem_wait // 60)}m {int(rem_wait % 60)}s", DOWN
         elif fails > 0:
@@ -251,7 +278,6 @@ def guard_snapshot(prefixes=None):
             state, tone = "ok", UP
         else:
             state, tone = "idle", MUTE
-
         rows.append((key, state, tone, fails, entry.get("last_err", "")))
     return rows
 
@@ -272,13 +298,11 @@ def history(symbol, interval, period, cache_bucket=0):
     def fetch():
         raw_df = yf.Ticker(symbol).history(interval=interval, period=period, auto_adjust=False)
         return _extract_close(raw_df)
-
     data = guarded(f"yf:{symbol}|{interval}|{period}", fetch, min_gap=MIN_GAP)
     return data if isinstance(data, pd.DataFrame) else pd.DataFrame()
 
 
 def quote(symbol, cache_bucket=0):
-    """Latest daily close and prior daily close."""
     df = history(symbol, "1d", "1mo", cache_bucket=cache_bucket)
     if len(df) < 2:
         return None, None
@@ -286,7 +310,6 @@ def quote(symbol, cache_bucket=0):
 
 
 def gold_quote_with_fallback(cache_bucket=0):
-    """Try GC=F first, then fall back through GOLD_TICKERS."""
     primary_sym = GOLD_TICKERS[0][0]
     for idx, (sym, label) in enumerate(GOLD_TICKERS):
         last, prev = quote(sym, cache_bucket=cache_bucket)
@@ -413,6 +436,31 @@ def _headline_tag(title: str) -> str:
     return "FLOW"
 
 
+def _news_impact(title: str, stamp: pd.Timestamp, now_myt: pd.Timestamp):
+    low = title.lower()
+    is_today = pd.notna(stamp) and stamp.tz_convert(MYT).date() == now_myt.date()
+    hits = [w for w in HIGH_IMPACT_WORDS if w in low]
+    bull_hits = sum(1 for w in BULLISH_GOLD_WORDS if w in low)
+    bear_hits = sum(1 for w in BEARISH_GOLD_WORDS if w in low)
+
+    if len(hits) >= 2 or (is_today and len(hits) >= 1):
+        level, color, bg = "HIGH", DOWN, "rgba(251,113,133,.2)"
+    elif hits or _headline_tag(title) in ("RATE/FED", "OIL/ENERGY", "GEO"):
+        level, color, bg = "MED", GOLD, "rgba(232,121,249,.18)"
+    else:
+        level, color, bg = "LOW", MUTE, "rgba(124,111,155,.16)"
+
+    if bull_hits > bear_hits:
+        bias, bias_col = "XAU TAILWIND", UP
+    elif bear_hits > bull_hits:
+        bias, bias_col = "XAU HEADWIND", DOWN
+    else:
+        bias, bias_col = "VOLATILITY", CYAN
+
+    reason = f"Matches: {', '.join(hits[:3])}" if hits else ("Today's session flow" if is_today else "General tape")
+    return level, color, bg, bias, bias_col, reason, is_today
+
+
 def _source_badge(src):
     base = SOURCE_COLORS.get(src, "#C084FC")
     return (
@@ -436,14 +484,12 @@ def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev):
         max(0.05, abs((dxy / dxy_prev - 1) * 100)) if (dxy and dxy_prev) else 1.0,
         max(0.05, abs(tn - tn_prev)) if (tn is not None and tn_prev is not None) else 1.0,
     ]
-    labels = ["XAU Move", "DXY Move", "10Y Shift"]
-    colors = ["#E879F9", "#A855F7", "#6D28D9"]
     fig = go.Figure(
         go.Pie(
-            labels=labels,
+            labels=["XAU Move", "DXY Move", "10Y Shift"],
             values=vals,
             hole=0.68,
-            marker=dict(colors=colors, line=dict(color="#161024", width=2)),
+            marker=dict(colors=["#E879F9", "#A855F7", "#6D28D9"], line=dict(color="#161024", width=2)),
             textinfo="percent",
             textfont=dict(color="#F5F3FF", size=11, family="IBM Plex Mono"),
             hovertemplate="%{label}: %{value:.3f}<extra></extra>",
@@ -480,31 +526,17 @@ def _lollipop_trend(df_5m: pd.DataFrame, mode: str):
 
     fig = go.Figure()
     for x, y in zip(x_lbl, y_val):
-        fig.add_trace(
-            go.Scatter(
-                x=[x, x],
-                y=[base, y],
-                mode="lines",
-                line=dict(color="#A855F7", width=2),
-                hoverinfo="skip",
-                showlegend=False,
-            )
-        )
+        fig.add_trace(go.Scatter(x=[x, x], y=[base, y], mode="lines", line=dict(color="#A855F7", width=2), hoverinfo="skip", showlegend=False))
     fig.add_trace(
         go.Scatter(
-            x=x_lbl,
-            y=y_val,
-            mode="markers",
+            x=x_lbl, y=y_val, mode="markers",
             marker=dict(color="#F0ABFC", size=8, line=dict(color="#FFFFFF", width=1)),
-            hovertemplate="%{x} MYT<br>%{y:,.2f}<extra></extra>",
-            showlegend=False,
+            hovertemplate="%{x} MYT<br>%{y:,.2f}<extra></extra>", showlegend=False,
         )
     )
     fig.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=46, r=12, t=8, b=28),
-        height=205,
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=46, r=12, t=8, b=28), height=205,
         xaxis=dict(showgrid=False, color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
         yaxis=dict(showgrid=True, gridcolor="rgba(168,85,247,.16)", color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
     )
@@ -516,24 +548,16 @@ def _hbar_chart(items_pairs, title_x, color_hex, ref_val=None):
     vals = [p[1] for p in items_pairs][::-1]
     fig = go.Figure(
         go.Bar(
-            x=vals,
-            y=labels,
-            orientation="h",
-            marker=dict(
-                color=vals,
-                colorscale=[[0, "#5B21B6"], [0.55, "#A855F7"], [1, color_hex]],
-                line=dict(width=0),
-            ),
+            x=vals, y=labels, orientation="h",
+            marker=dict(color=vals, colorscale=[[0, "#5B21B6"], [0.55, "#A855F7"], [1, color_hex]], line=dict(width=0)),
             hovertemplate="%{y}: %{x}<extra></extra>",
         )
     )
     if ref_val is not None:
         fig.add_vline(x=ref_val, line_dash="solid", line_color="#F5C451", line_width=1.4)
     fig.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=8, r=12, t=6, b=28),
-        height=245,
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=8, r=12, t=6, b=28), height=245,
         xaxis=dict(title=title_x, showgrid=False, color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
         yaxis=dict(showgrid=False, color="#F5F3FF", tickfont=dict(size=11)),
     )
@@ -567,10 +591,8 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         )
     with t_m:
         topic_filter = st.radio(
-            "Lens",
-            ["All", "Macro/Rates", "Oil/Geo", "Gold/FX"],
-            horizontal=True,
-            label_visibility="collapsed",
+            "Lens", ["All", "Macro/Rates", "Oil/Geo", "Gold/FX"],
+            horizontal=True, label_visibility="collapsed",
         )
     with t_r:
         if st.button("↻ Sync", use_container_width=True):
@@ -591,11 +613,49 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     gold_5m = history(gold_sym, "5m", "5d", cache_bucket=cache_bucket)
     items, failed = headlines(cache_bucket=cache_bucket)
 
+    # Top Today's News Impact Highlight Banner
+    today_scored = []
+    for stamp, title, link, src in items:
+        level, col, bg, bias, bias_col, reason, is_today = _news_impact(title, stamp, now_myt)
+        rank = (1 if is_today else 0, {"HIGH": 3, "MED": 2, "LOW": 1}[level], stamp.timestamp() if pd.notna(stamp) else 0.0)
+        today_scored.append((rank, stamp, title, link, src, level, col, bg, bias, bias_col, reason, is_today))
+    today_scored.sort(key=lambda r: r[0], reverse=True)
+    top_3 = today_scored[:3]
+    high_cnt = sum(1 for r in today_scored if r[11] and r[5] == "HIGH")
+    today_cnt = sum(1 for r in today_scored if r[11])
+
+    cards_html = []
+    for _, stamp, title, link, src, level, col, bg, bias, bias_col, reason, is_today in top_3:
+        when_str = stamp.tz_convert(MYT).strftime("%d %b %H:%M") if pd.notna(stamp) else "--"
+        card_cls = "impact-card high" if level == "HIGH" else ("impact-card bull" if bias == "XAU TAILWIND" else "impact-card")
+        safe_title = html.escape(title)
+        hl_html = f'<a href="{html.escape(link)}" target="_blank" rel="noopener noreferrer">{safe_title}</a>' if link.startswith("http") else safe_title
+        cards_html.append(
+            f'<div class="{card_cls}">'
+            f'<div class="impact-meta">'
+            f'<span class="impact-badge" style="color:{col};background:{bg};border:1px solid {col}66">{level} IMPACT</span>'
+            f'<span style="color:{bias_col};font-weight:700">{bias}</span>'
+            f'<span style="color:#A79BC6">{when_str} · {html.escape(src)}</span>'
+            f"</div>"
+            f'<div class="impact-hl" title="{safe_title}">{hl_html}</div>'
+            f'<div class="impact-why">{html.escape(reason)}</div>'
+            f"</div>"
+        )
+    st.markdown(
+        f'<div class="impact-banner">'
+        f'<div class="impact-head">'
+        f'<span class="impact-title">⚡ Today\'s News Impact Highlight (MYT {now_myt:%d %b})</span>'
+        f'<span class="bi-meta">TODAY ITEMS: <strong style="color:#F5D0FE">{today_cnt}</strong> · HIGH IMPACT: <strong style="color:{DOWN}">{high_cnt}</strong></span>'
+        f"</div>"
+        f'<div class="impact-grid">{"".join(cards_html)}</div>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
     top_l, top_c, top_r = st.columns([1.15, 1.05, 1.45])
     with top_l:
         st.markdown(
-            '<div class="bi-panel" style="padding:0;overflow:hidden;height:262px">'
-            '<div class="kpi-quad">'
+            '<div class="bi-panel" style="padding:0;overflow:hidden;height:262px"><div class="kpi-quad">'
             f'<div class="kpi-cell"><div class="kpi-icon">⚜️</div><div class="kpi-num">{f"{gold:,.2f}" if gold else "n/a"}</div><div class="kpi-lbl">{html.escape(gold_title)}</div><div class="kpi-sub" style="color:{g_col}">{g_pct}</div></div>'
             f'<div class="kpi-cell"><div class="kpi-icon">💵</div><div class="kpi-num">{f"{dxy_last:.2f}" if dxy_last else "n/a"}</div><div class="kpi-lbl">DXY Index</div><div class="kpi-sub" style="color:{d_col}">{d_pct}</div></div>'
             f'<div class="kpi-cell"><div class="kpi-icon">📉</div><div class="kpi-num">{f"{tn_last:.3f}%" if tn_last else "n/a"}</div><div class="kpi-lbl">US 10Y Yield</div><div class="kpi-sub" style="color:{y_col}">{y_pct}</div></div>'
@@ -624,7 +684,6 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         )
         st.markdown(f'<div class="guard-strip">{pills}</div>', unsafe_allow_html=True)
 
-    # Top-N slider row matching reference BI bar
     s_col, q_col = st.columns([1.4, 2.6])
     with s_col:
         top_n = st.slider("Top N Headlines / Tags", min_value=4, max_value=14, value=7)
@@ -643,8 +702,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     if query_txt:
         filtered = [r for r in filtered if query_txt in r[1].lower() or query_txt in r[3].lower()]
 
-    tag_counts = {}
-    src_counts = {}
+    tag_counts, src_counts = {}, {}
     for _, title, _, src in filtered:
         t = _headline_tag(title)
         tag_counts[t] = tag_counts.get(t, 0) + 1
@@ -665,23 +723,30 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         down_txt = f" · <span style='color:{DOWN}'>DOWN: {html.escape(', '.join(failed))}</span>" if failed else ""
         rows_html = []
         for stamp, title, link, src in filtered[:24]:
+            level, col, bg, bias, _, _, _ = _news_impact(title, stamp, now_myt)
             when_str = stamp.tz_convert(MYT).strftime("%d %b %H:%M") if pd.notna(stamp) else "-- -- --:--"
             safe_title = html.escape(title)
             tag = _headline_tag(title)
+            row_cls = ' class="row-high"' if level == "HIGH" else (' class="row-med"' if level == "MED" else "")
             link_html = (
                 f'<a href="{html.escape(link)}" target="_blank" rel="noopener noreferrer" title="{safe_title}">{safe_title}</a>'
                 if link.startswith("http")
                 else f'<span title="{safe_title}">{safe_title}</span>'
             )
             rows_html.append(
-                f'<tr><td class="col-time">{when_str}</td><td class="col-src">{_source_badge(src)}</td>'
-                f'<td class="col-tag"><span class="tag-badge">{html.escape(tag)}</span></td><td class="col-title">{link_html}</td></tr>'
+                f'<tr{row_cls}>'
+                f'<td class="col-time">{when_str}</td>'
+                f'<td class="col-imp"><span class="imp-pill" style="color:{col};background:{bg};border:1px solid {col}66" title="{html.escape(bias)}">{level}</span></td>'
+                f'<td class="col-src">{_source_badge(src)}</td>'
+                f'<td class="col-tag"><span class="tag-badge">{html.escape(tag)}</span></td>'
+                f'<td class="col-title">{link_html}</td>'
+                f"</tr>"
             )
-        empty = '<tr><td class="col-time">--</td><td class="col-src">-</td><td class="col-tag">-</td><td class="col-title">No headlines match filter.</td></tr>'
+        empty = '<tr><td class="col-time">--</td><td class="col-imp">-</td><td class="col-src">-</td><td class="col-tag">-</td><td class="col-title">No headlines match filter.</td></tr>'
         st.markdown(
             f'<div class="bi-table-wrap"><div class="bi-table-head"><span>Live News Matrix (MYT) · {len(filtered)}</span><span>{down_txt}</span></div>'
             f'<div class="bi-table-scroll"><table class="bi-grid"><thead><tr>'
-            f'<th class="col-time">MYT</th><th class="col-src">Source</th><th class="col-tag">Tag</th><th>Headline</th>'
+            f'<th class="col-time">MYT</th><th class="col-imp">Impact</th><th class="col-src">Source</th><th class="col-tag">Tag</th><th>Headline</th>'
             f'</tr></thead><tbody>{"".join(rows_html) or empty}</tbody></table></div></div>',
             unsafe_allow_html=True,
         )
