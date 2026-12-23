@@ -1040,9 +1040,7 @@ def _reset_guards_and_caches():
 
 def _tv_widget_html(symbol: str, interval: str, container_id: str, height: int = 460) -> str:
     cfg = {
-        "autosize": False,
-        "width": "100%",
-        "height": height,
+        "autosize": True,
         "symbol": symbol,
         "interval": interval,
         "timezone": "Asia/Kuala_Lumpur",
@@ -1098,15 +1096,15 @@ def _ema_bias(df: pd.DataFrame):
     return "FLAT", MUTE, e9, e21
 
 
-def _analyze_chart_and_news(gold_5m: pd.DataFrame, gold_15m: pd.DataFrame, daily_verdict: str):
-    """Combine proxy 15m/5m technicals (EMA 9/21, RSI-14, range pos) with daily news/macro verdict."""
-    b15, c15, _, _ = _ema_bias(gold_15m)
-    b5, c5, _, _ = _ema_bias(gold_5m)
-    rsi15 = _calc_rsi(gold_15m["Close"], 14) if not gold_15m.empty else None
+def _analyze_chart_and_news(gold_1h: pd.DataFrame, gold_4h: pd.DataFrame, daily_verdict: str):
+    """Combine proxy 4H/1H technicals (EMA 9/21, RSI-14, range pos) with daily news/macro verdict."""
+    b4, c4, _, _ = _ema_bias(gold_4h)
+    b1, c1, _, _ = _ema_bias(gold_1h)
+    rsi4 = _calc_rsi(gold_4h["Close"], 14) if not gold_4h.empty else None
 
     rng_pos = None
-    if gold_15m is not None and len(gold_15m) >= 12:
-        recent = gold_15m["Close"].tail(24)
+    if gold_4h is not None and len(gold_4h) >= 12:
+        recent = gold_4h["Close"].tail(24)
         lo, hi = float(recent.min()), float(recent.max())
         last = float(recent.iloc[-1])
         if hi > lo:
@@ -1117,40 +1115,40 @@ def _analyze_chart_and_news(gold_5m: pd.DataFrame, gold_15m: pd.DataFrame, daily
         else ("BEARISH" if "BEARISH" in daily_verdict else "NEUTRAL")
     )
 
-    if news_dir == "BULLISH" and b15 == "BULLISH":
+    if news_dir == "BULLISH" and b4 == "BULLISH":
         verdict, v_col, v_bg = "ALIGNED BULLISH", UP, "rgba(34,197,94,.20)"
-        summary = "Daily macro/news AND 15m chart trend both lean bullish — look for buy setups on pullbacks to support or 3m sweeps of lows."
-    elif news_dir == "BEARISH" and b15 == "BEARISH":
+        summary = "Daily macro/news AND 4H chart trend both lean bullish — favor buy setups on 1H pullbacks into support."
+    elif news_dir == "BEARISH" and b4 == "BEARISH":
         verdict, v_col, v_bg = "ALIGNED BEARISH", DOWN, "rgba(239,68,68,.20)"
-        summary = "Daily macro/news AND 15m chart trend both lean bearish — look for sell setups on rallies into resistance or 3m sweeps of highs."
-    elif news_dir in ("BULLISH", "BEARISH") and b15 in ("BULLISH", "BEARISH") and news_dir != b15:
+        summary = "Daily macro/news AND 4H chart trend both lean bearish — favor sell setups on 1H rallies into resistance."
+    elif news_dir in ("BULLISH", "BEARISH") and b4 in ("BULLISH", "BEARISH") and news_dir != b4:
         verdict, v_col, v_bg = "CONFLICT / WAIT", GOLD, "rgba(245,158,11,.18)"
-        summary = f"Daily news/macro is {news_dir}, but the 15m chart trend is {b15}. Wait for 15m/3m confirmation before committing."
+        summary = f"Daily news/macro is {news_dir}, but the 4H chart trend is {b4}. Wait for 4H/1H confirmation before committing."
     else:
         verdict, v_col, v_bg = "MIXED / RANGE", CYAN, "rgba(96,165,250,.16)"
-        summary = "Macro/news or chart trend is flat right now. Trade range extremes carefully on the Pepperstone 15m/3m charts."
+        summary = "Macro/news or 4H trend is flat right now. Watch 4H/1H range extremes on the Pepperstone charts."
 
-    if rsi15 is not None:
-        if rsi15 >= 70:
-            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Overbought)", GOLD
-        elif rsi15 <= 30:
-            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Oversold)", GOLD
-        elif rsi15 >= 55:
-            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Bullish)", UP
-        elif rsi15 <= 45:
-            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Bearish)", DOWN
+    if rsi4 is not None:
+        if rsi4 >= 70:
+            rsi_lbl, rsi_col = f"4H RSI {rsi4:.0f} (Overbought)", GOLD
+        elif rsi4 <= 30:
+            rsi_lbl, rsi_col = f"4H RSI {rsi4:.0f} (Oversold)", GOLD
+        elif rsi4 >= 55:
+            rsi_lbl, rsi_col = f"4H RSI {rsi4:.0f} (Bullish)", UP
+        elif rsi4 <= 45:
+            rsi_lbl, rsi_col = f"4H RSI {rsi4:.0f} (Bearish)", DOWN
         else:
-            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Neutral)", MUTE
+            rsi_lbl, rsi_col = f"4H RSI {rsi4:.0f} (Neutral)", MUTE
     else:
-        rsi_lbl, rsi_col = "15m RSI n/a", MUTE
+        rsi_lbl, rsi_col = "4H RSI n/a", MUTE
 
     chips = [
-        (f"15m EMA9/21 · {b15}", c15),
-        (f"5m Proxy · {b5}", c5),
+        (f"4H EMA9/21 · {b4}", c4),
+        (f"1H Proxy · {b1}", c1),
         (rsi_lbl, rsi_col),
     ]
     if rng_pos is not None:
-        chips.append((f"24-bar Pos · {rng_pos:.0f}%", CYAN if 25 <= rng_pos <= 75 else GOLD))
+        chips.append((f"24-bar 4H Pos · {rng_pos:.0f}%", CYAN if 25 <= rng_pos <= 75 else GOLD))
     chips.append((f"Daily News · {news_dir}", UP if news_dir == "BULLISH" else (DOWN if news_dir == "BEARISH" else MUTE)))
     return verdict, v_col, v_bg, summary, chips
 
@@ -1199,7 +1197,11 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     o_pct, o_col = _fmt_pct(oil_last, oil_prev)
 
     gold_5m = history(gold_sym, "5m", "5d", cache_bucket=cache_bucket)
-    gold_15m = history(gold_sym, "15m", "5d", cache_bucket=cache_bucket)
+    gold_1h = history(gold_sym, "1h", "1mo", cache_bucket=cache_bucket)
+    gold_4h = (
+        gold_1h["Close"].resample("4h").last().dropna().to_frame(name="Close")
+        if not gold_1h.empty else pd.DataFrame()
+    )
     items, failed = headlines(cache_bucket=cache_bucket)
 
     daily_rows = _build_daily_conclusions(items, now_myt)
@@ -1302,18 +1304,18 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
                 config={"displayModeBar": False},
             )
 
-    # Live TradingView Pepperstone XAUUSD Charts (15m & 3m) + Combined Chart/News Analysis
-    tv_15, tv_3 = st.columns(2)
-    with tv_15:
+    # Live TradingView Pepperstone XAUUSD Charts (4H & 1H) + Combined Chart/News Analysis
+    tv_4h, tv_1h = st.columns(2)
+    with tv_4h:
         with st.container(border=True):
-            st.markdown('<div class="bi-panel-title">PEPPERSTONE:XAUUSD · 15m (TradingView Live)</div>', unsafe_allow_html=True)
-            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "15", "tv_xau_15m", height=460), height=470)
-    with tv_3:
+            st.markdown('<div class="bi-panel-title">PEPPERSTONE:XAUUSD · 4H (TradingView Live)</div>', unsafe_allow_html=True)
+            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "240", "tv_xau_4h", height=460), height=470)
+    with tv_1h:
         with st.container(border=True):
-            st.markdown('<div class="bi-panel-title">PEPPERSTONE:XAUUSD · 3m (TradingView Live)</div>', unsafe_allow_html=True)
-            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "3", "tv_xau_3m", height=460), height=470)
+            st.markdown('<div class="bi-panel-title">PEPPERSTONE:XAUUSD · 1H (TradingView Live)</div>', unsafe_allow_html=True)
+            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "60", "tv_xau_1h", height=460), height=470)
 
-    cn_verdict, cn_col, cn_bg, cn_summary, cn_chips = _analyze_chart_and_news(gold_5m, gold_15m, verdict)
+    cn_verdict, cn_col, cn_bg, cn_summary, cn_chips = _analyze_chart_and_news(gold_1h, gold_4h, verdict)
     cn_chips_html = "".join(
         f'<span class="conc-chip" style="color:{c};border-color:{c}55">{html.escape(txt)}</span>'
         for txt, c in cn_chips
@@ -1321,7 +1323,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     st.markdown(
         f'<div class="conclusion-box">'
         f'<div class="conc-head">'
-        f'<span class="conc-title">📊 Chart + News Analysis (15m/5m Proxy Technicals vs Daily Verdict)</span>'
+        f'<span class="conc-title">📊 Chart + News Analysis (4H/1H Proxy Technicals vs Daily Verdict)</span>'
         f'<span class="conc-verdict" style="color:{cn_col};background:{cn_bg};border:1px solid {cn_col}66">{cn_verdict}</span>'
         f"</div>"
         f'<div class="conc-summary">{html.escape(cn_summary)}</div>'
