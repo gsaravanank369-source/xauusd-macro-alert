@@ -15,7 +15,9 @@ import pandas as pd
 import plotly.graph_objects as go
 import pytz
 import requests
+import json
 import streamlit as st
+import streamlit.components.v1 as components
 import yfinance as yf
 
 st.set_page_config(
@@ -1036,6 +1038,118 @@ def _reset_guards_and_caches():
     headlines.clear()
 
 
+def _tv_widget_html(symbol: str, interval: str, container_id: str, height: int = 380) -> str:
+    cfg = {
+        "autosize": True,
+        "symbol": symbol,
+        "interval": interval,
+        "timezone": "Asia/Kuala_Lumpur",
+        "theme": "dark",
+        "style": "1",
+        "locale": "en",
+        "backgroundColor": "#0D1014",
+        "gridColor": "rgba(148,163,184,0.08)",
+        "hide_top_toolbar": False,
+        "hide_legend": False,
+        "allow_symbol_change": False,
+        "save_image": False,
+        "calendar": False,
+        "support_host": "https://www.tradingview.com",
+    }
+    cfg_json = json.dumps(cfg)
+    return (
+        f'<div class="tradingview-widget-container" style="height:{height}px;width:100%">'
+        f'<div id="{container_id}" style="height:100%;width:100%"></div>'
+        f'<script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>'
+        f"{cfg_json}"
+        f"</script></div>"
+    )
+
+
+def _calc_rsi(series: pd.Series, period: int = 14):
+    if len(series) < period + 2:
+        return None
+    delta = series.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / period, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / period, adjust=False).mean()
+    last_loss = float(loss.iloc[-1])
+    if last_loss == 0:
+        return 100.0
+    rs = float(gain.iloc[-1]) / last_loss
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
+def _ema_bias(df: pd.DataFrame):
+    if df is None or len(df) < 25:
+        return "N/A", MUTE, None, None
+    close = df["Close"]
+    e9 = float(close.ewm(span=9, adjust=False).mean().iloc[-1])
+    e21 = float(close.ewm(span=21, adjust=False).mean().iloc[-1])
+    diff_pct = (e9 / e21 - 1.0) * 100.0 if e21 else 0.0
+    if diff_pct >= 0.02:
+        return "BULLISH", UP, e9, e21
+    if diff_pct <= -0.02:
+        return "BEARISH", DOWN, e9, e21
+    return "FLAT", MUTE, e9, e21
+
+
+def _analyze_chart_and_news(gold_5m: pd.DataFrame, gold_15m: pd.DataFrame, daily_verdict: str):
+    """Combine proxy 15m/5m technicals (EMA 9/21, RSI-14, range pos) with daily news/macro verdict."""
+    b15, c15, _, _ = _ema_bias(gold_15m)
+    b5, c5, _, _ = _ema_bias(gold_5m)
+    rsi15 = _calc_rsi(gold_15m["Close"], 14) if not gold_15m.empty else None
+
+    rng_pos = None
+    if gold_15m is not None and len(gold_15m) >= 12:
+        recent = gold_15m["Close"].tail(24)
+        lo, hi = float(recent.min()), float(recent.max())
+        last = float(recent.iloc[-1])
+        if hi > lo:
+            rng_pos = (last - lo) / (hi - lo) * 100.0
+
+    news_dir = (
+        "BULLISH" if "BULLISH" in daily_verdict
+        else ("BEARISH" if "BEARISH" in daily_verdict else "NEUTRAL")
+    )
+
+    if news_dir == "BULLISH" and b15 == "BULLISH":
+        verdict, v_col, v_bg = "ALIGNED BULLISH", UP, "rgba(34,197,94,.20)"
+        summary = "Daily macro/news AND 15m chart trend both lean bullish — look for buy setups on pullbacks to support or 3m sweeps of lows."
+    elif news_dir == "BEARISH" and b15 == "BEARISH":
+        verdict, v_col, v_bg = "ALIGNED BEARISH", DOWN, "rgba(239,68,68,.20)"
+        summary = "Daily macro/news AND 15m chart trend both lean bearish — look for sell setups on rallies into resistance or 3m sweeps of highs."
+    elif news_dir in ("BULLISH", "BEARISH") and b15 in ("BULLISH", "BEARISH") and news_dir != b15:
+        verdict, v_col, v_bg = "CONFLICT / WAIT", GOLD, "rgba(245,158,11,.18)"
+        summary = f"Daily news/macro is {news_dir}, but the 15m chart trend is {b15}. Wait for 15m/3m confirmation before committing."
+    else:
+        verdict, v_col, v_bg = "MIXED / RANGE", CYAN, "rgba(96,165,250,.16)"
+        summary = "Macro/news or chart trend is flat right now. Trade range extremes carefully on the Pepperstone 15m/3m charts."
+
+    if rsi15 is not None:
+        if rsi15 >= 70:
+            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Overbought)", GOLD
+        elif rsi15 <= 30:
+            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Oversold)", GOLD
+        elif rsi15 >= 55:
+            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Bullish)", UP
+        elif rsi15 <= 45:
+            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Bearish)", DOWN
+        else:
+            rsi_lbl, rsi_col = f"15m RSI {rsi15:.0f} (Neutral)", MUTE
+    else:
+        rsi_lbl, rsi_col = "15m RSI n/a", MUTE
+
+    chips = [
+        (f"15m EMA9/21 · {b15}", c15),
+        (f"5m Proxy · {b5}", c5),
+        (rsi_lbl, rsi_col),
+    ]
+    if rng_pos is not None:
+        chips.append((f"24-bar Pos · {rng_pos:.0f}%", CYAN if 25 <= rng_pos <= 75 else GOLD))
+    chips.append((f"Daily News · {news_dir}", UP if news_dir == "BULLISH" else (DOWN if news_dir == "BEARISH" else MUTE)))
+    return verdict, v_col, v_bg, summary, chips
+
+
 def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, show_guards: bool, source_filter: str):
     now_myt = pd.Timestamp.now(tz=MYT)
     cache_bucket = int(pytime.time() // max(refresh_sec, 30)) + force_tick
@@ -1080,6 +1194,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     o_pct, o_col = _fmt_pct(oil_last, oil_prev)
 
     gold_5m = history(gold_sym, "5m", "5d", cache_bucket=cache_bucket)
+    gold_15m = history(gold_sym, "15m", "5d", cache_bucket=cache_bucket)
     items, failed = headlines(cache_bucket=cache_bucket)
 
     daily_rows = _build_daily_conclusions(items, now_myt)
@@ -1181,6 +1296,34 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
                 use_container_width=True,
                 config={"displayModeBar": False},
             )
+
+    # Live TradingView Pepperstone XAUUSD Charts (15m & 3m) + Combined Chart/News Analysis
+    tv_15, tv_3 = st.columns(2)
+    with tv_15:
+        with st.container(border=True):
+            st.markdown('<div class="bi-panel-title">PEPPERSTONE:XAUUSD · 15m (TradingView Live)</div>', unsafe_allow_html=True)
+            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "15", "tv_xau_15m", height=370), height=380)
+    with tv_3:
+        with st.container(border=True):
+            st.markdown('<div class="bi-panel-title">PEPPERSTONE:XAUUSD · 3m (TradingView Live)</div>', unsafe_allow_html=True)
+            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "3", "tv_xau_3m", height=370), height=380)
+
+    cn_verdict, cn_col, cn_bg, cn_summary, cn_chips = _analyze_chart_and_news(gold_5m, gold_15m, verdict)
+    cn_chips_html = "".join(
+        f'<span class="conc-chip" style="color:{c};border-color:{c}55">{html.escape(txt)}</span>'
+        for txt, c in cn_chips
+    )
+    st.markdown(
+        f'<div class="conclusion-box">'
+        f'<div class="conc-head">'
+        f'<span class="conc-title">📊 Chart + News Analysis (15m/5m Proxy Technicals vs Daily Verdict)</span>'
+        f'<span class="conc-verdict" style="color:{cn_col};background:{cn_bg};border:1px solid {cn_col}66">{cn_verdict}</span>'
+        f"</div>"
+        f'<div class="conc-summary">{html.escape(cn_summary)}</div>'
+        f'<div class="conc-factors">{cn_chips_html}</div>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
     # Per-Day XAUUSD Impact Conclusion Matrix + Daily Sentiment Chart
     d_l, d_r = st.columns([2.2, 1.1])
