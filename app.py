@@ -7,7 +7,7 @@ import requests
 import streamlit as st
 
 MODEL = "claude-haiku-5-5"
-TTL = 900  # seconds between paid AI calls
+TTL = 4 * 3600 - 60  # just under 4h, so each 4h refresh gets a new AI call
 
 SYSTEM = (
     "You are a cautious macro analyst for gold. Use ONLY the supplied headlines and market moves. "
