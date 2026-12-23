@@ -1,8 +1,13 @@
-"""XAUUSD Violet-Cyber Desk (MYT) — styled after the reference BI dashboard. Run: streamlit run app.py"""
+"""XAUUSD Violet-Cyber Desk (MYT) — fixed BI layout with Daily XAUUSD Impact Conclusions.
+
+Run: streamlit run app.py
+"""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.utils import parsedate_to_datetime
 import html
 import re
+import threading
 import time as pytime
 import xml.etree.ElementTree as ET
 
@@ -21,11 +26,9 @@ st.set_page_config(
 )
 
 MYT = pytz.timezone("Asia/Kuala_Lumpur")
-GOLD, CYAN, VIOLET, MAGENTA, UP, DOWN, MUTE = (
+GOLD, CYAN, UP, DOWN, MUTE = (
     "#E879F9",
     "#38BDF8",
-    "#8B5CF6",
-    "#D946EF",
     "#34D399",
     "#FB7185",
     "#7C6F9B",
@@ -66,18 +69,51 @@ SOURCE_COLORS = {
 }
 
 MACRO_TAGS = [
-    ("RATE/FED", ("fed", "fomc", "rate", "yield", "treasury", "inflation", "cpi", "pce", "hike", "cut")),
+    ("RATE/FED", ("fed", "fomc", "rate", "rates", "yield", "yields", "treasury", "inflation", "cpi", "pce", "hike", "cut")),
     ("OIL/ENERGY", ("oil", "crude", "opec", "lng", "gas", "tanker")),
     ("DXY/FX", ("dxy", "dollar", "usd", "yen", "eur")),
-    ("GEO", ("war", "strike", "attack", "tariff", "sanction", "gaza", "iraq", "libya", "demilitarisation")),
+    ("GEO", ("war", "strike", "attack", "tariff", "tariffs", "sanction", "sanctions", "gaza", "iraq", "libya", "demilitarisation")),
 ]
 
 HIGH_IMPACT_WORDS = (
     "fed", "fomc", "cpi", "pce", "inflation", "rate hike", "rate cut", "payroll", "nfp",
-    "tariff", "war", "strike", "attack", "tanker", "opec", "sanction", "yield", "treasury",
+    "tariff", "tariffs", "war", "strike", "attack", "tanker", "opec", "sanction", "sanctions",
+    "yield", "yields", "treasury",
 )
-BULLISH_GOLD_WORDS = ("safe haven", "geopolitical", "strike", "attack", "tariff", "cut", "dovish", "war")
-BEARISH_GOLD_WORDS = ("hike", "hawkish", "hotter inflation", "losses", "dips", "yields rise", "stronger dollar")
+BULLISH_GOLD_WORDS = (
+    "safe haven", "geopolitical", "strike", "attack", "tariff", "tariffs",
+    "rate cut", "cut", "dovish", "war", "yields fall", "weaker dollar",
+)
+BEARISH_GOLD_WORDS = (
+    "rate hike", "hike", "hawkish", "hotter inflation", "losses", "dips",
+    "yields rise", "stronger dollar",
+)
+GOLD_FX_FILTER_WORDS = ("gold", "xau", "xauusd", "bullion", "silver")
+
+
+def _compile_word_patterns(words):
+    return [(w, re.compile(rf"\b{re.escape(w)}\b", re.I)) for w in words]
+
+
+MACRO_TAG_PATTERNS = [
+    (tag, re.compile(rf"\b(?:{'|'.join(re.escape(w) for w in words)})\b", re.I))
+    for tag, words in MACRO_TAGS
+]
+HIGH_IMPACT_PATTERNS = _compile_word_patterns(HIGH_IMPACT_WORDS)
+BULLISH_PATTERNS = _compile_word_patterns(BULLISH_GOLD_WORDS)
+BEARISH_PATTERNS = _compile_word_patterns(BEARISH_GOLD_WORDS)
+GOLD_FX_PATTERN = re.compile(
+    rf"\b(?:{'|'.join(re.escape(w) for w in GOLD_FX_FILTER_WORDS)})\b",
+    re.I,
+)
+
+TAG_EXPLAINER = {
+    "RATE/FED": "Fed / rates & yields",
+    "OIL/ENERGY": "Oil / energy inflation risk",
+    "DXY/FX": "US dollar & FX flows",
+    "GEO": "Geopolitical / safe-haven risk",
+    "FLOW": "General market flow",
+}
 
 st.markdown(
     """<style>
@@ -100,8 +136,15 @@ st.markdown(
   color:var(--ink);
   font-family:'Space Grotesk','Inter',system-ui,sans-serif;
 }
-.block-container{padding:.85rem .9rem 1.15rem;max-width:1780px}
+.block-container{padding:.85rem .9rem 1.25rem;max-width:1780px}
 header[data-testid="stHeader"]{background:transparent;height:1.8rem}
+div[data-testid="stVerticalBlockBorderWrapper"]{
+  background:var(--card)!important;
+  border:1.5px solid var(--line)!important;
+  border-radius:10px!important;
+  padding:10px 12px!important;
+  box-shadow:0 0 0 1px rgba(192,132,252,.08) inset,0 10px 24px rgba(0,0,0,.38)!important;
+}
 .bi-top{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
   background:var(--rail);border:1px solid var(--line-soft);border-radius:10px;
@@ -136,36 +179,56 @@ header[data-testid="stHeader"]{background:transparent;height:1.8rem}
 .impact-badge{padding:1px 6px;border-radius:4px;font-weight:700;letter-spacing:.04em}
 .impact-hl{font-size:12px;font-weight:600;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .impact-why{font-size:10.5px;color:#C4B5FD;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bi-panel{
-  background:var(--card);border:1.5px solid var(--line);border-radius:10px;
-  padding:11px 13px;margin-bottom:10px;
-  box-shadow:0 0 0 1px rgba(192,132,252,.08) inset,0 10px 24px rgba(0,0,0,.38);
+.conclusion-box{
+  background:linear-gradient(135deg,rgba(26,16,48,.96),rgba(19,12,35,.98));
+  border:1.5px solid #C084FC;border-radius:10px;
+  padding:12px 14px;margin-bottom:10px;
+  box-shadow:0 0 0 1px rgba(240,171,252,.10) inset,0 12px 26px rgba(0,0,0,.40);
+}
+.conc-head{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
+  margin-bottom:6px;
+}
+.conc-title{
+  font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:700;
+  letter-spacing:.05em;color:#F5D0FE;text-transform:uppercase;
+}
+.conc-verdict{
+  font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:700;
+  padding:2px 9px;border-radius:999px;letter-spacing:.04em;
+}
+.conc-summary{font-size:13px;line-height:1.45;color:#F5F3FF;margin-bottom:8px}
+.conc-factors{display:flex;flex-wrap:wrap;gap:6px}
+.conc-chip{
+  font-family:'IBM Plex Mono',monospace;font-size:10.5px;
+  padding:3px 8px;border-radius:6px;border:1px solid rgba(192,132,252,.32);
+  background:rgba(14,9,27,.72);white-space:nowrap;
 }
 .bi-panel-title{
-  font-size:13px;font-weight:600;color:#F8FAFC;margin-bottom:8px;
+  font-size:13px;font-weight:600;color:#F8FAFC;margin-bottom:4px;
   display:flex;align-items:center;justify-content:space-between;gap:8px;
 }
-.kpi-quad{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));height:100%}
+.kpi-quad{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));height:218px}
 .kpi-cell{
-  padding:10px 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+  padding:8px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
   border-right:1px solid rgba(168,85,247,.28);border-bottom:1px solid rgba(168,85,247,.28);
 }
 .kpi-cell:nth-child(2n){border-right:none}
 .kpi-cell:nth-last-child(-n+2){border-bottom:none}
-.kpi-icon{font-size:18px;color:#E879F9;margin-bottom:3px;line-height:1}
-.kpi-num{font-family:'IBM Plex Mono',monospace;font-size:21px;font-weight:700;color:#F472B6;font-variant-numeric:tabular-nums;line-height:1.15}
-.kpi-lbl{font-size:11px;color:#E2E8F0;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.kpi-icon{font-size:17px;color:#E879F9;margin-bottom:2px;line-height:1}
+.kpi-num{font-family:'IBM Plex Mono',monospace;font-size:20px;font-weight:700;color:#F472B6;font-variant-numeric:tabular-nums;line-height:1.15}
+.kpi-lbl{font-size:11px;color:#E2E8F0;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .kpi-sub{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .bi-table-wrap{
   background:var(--card);border:1.5px solid var(--line);border-radius:10px;overflow:hidden;
-  box-shadow:0 12px 28px rgba(0,0,0,.42);
+  box-shadow:0 12px 28px rgba(0,0,0,.42);margin-bottom:10px;
 }
 .bi-table-head{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
   padding:9px 14px;background:var(--card-2);border-bottom:1px solid rgba(168,85,247,.32);
   font-size:13px;font-weight:600;color:#FFFFFF;
 }
-.bi-table-scroll{max-height:430px;overflow-y:auto}
+.bi-table-scroll{max-height:420px;overflow-y:auto}
 table.bi-grid{width:100%;border-collapse:collapse;font-size:12.5px}
 table.bi-grid thead th{
   position:sticky;top:0;z-index:2;
@@ -176,13 +239,16 @@ table.bi-grid thead th{
 table.bi-grid tbody tr{border-bottom:1px solid rgba(126,58,242,.22)}
 table.bi-grid tbody tr.row-high{background:rgba(251,113,133,.11);box-shadow:inset 3px 0 0 #FB7185}
 table.bi-grid tbody tr.row-med{background:rgba(232,121,249,.07);box-shadow:inset 3px 0 0 #E879F9}
-table.bi-grid tbody tr:nth-child(even):not(.row-high):not(.row-med){background:rgba(36,24,62,.45)}
+table.bi-grid tbody tr.row-bull{background:rgba(52,211,153,.08);box-shadow:inset 3px 0 0 #34D399}
+table.bi-grid tbody tr:nth-child(even):not(.row-high):not(.row-med):not(.row-bull){background:rgba(36,24,62,.45)}
 table.bi-grid tbody tr:hover{background:rgba(192,132,252,.18)}
 table.bi-grid tbody td{padding:7px 12px;vertical-align:middle}
 .col-time{width:136px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C4B5FD;white-space:nowrap}
-.col-imp{width:92px;white-space:nowrap}
+.col-imp{width:96px;white-space:nowrap}
 .col-src{width:104px;white-space:nowrap}
-.col-tag{width:96px;white-space:nowrap}
+.col-tag{width:98px;white-space:nowrap}
+.col-day{width:110px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#E9D5FF;white-space:nowrap}
+.col-cnt{width:88px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#CBD5E1;white-space:nowrap}
 .imp-pill{
   display:inline-block;text-align:center;min-width:74px;padding:2px 6px;border-radius:4px;
   font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:700;letter-spacing:.03em;
@@ -238,37 +304,49 @@ def guard_store():
     return {}
 
 
+@st.cache_resource
+def guard_lock():
+    return threading.Lock()
+
+
 def guarded(key, fetch, min_gap=MIN_GAP):
-    store = guard_store()
-    entry = store.setdefault(
-        key,
-        {"data": None, "tried": 0.0, "fails": 0, "until": 0.0, "min_gap": float(min_gap), "last_err": ""},
-    )
-    entry["min_gap"] = float(min_gap)
-    now = pytime.time()
-    if now < entry["until"] or (entry["tried"] and now - entry["tried"] < entry["min_gap"]):
-        return entry["data"]
-    entry["tried"] = now
+    lock = guard_lock()
+    with lock:
+        store = guard_store()
+        entry = store.setdefault(
+            key,
+            {"data": None, "tried": 0.0, "fails": 0, "until": 0.0, "min_gap": float(min_gap), "last_err": ""},
+        )
+        entry["min_gap"] = float(min_gap)
+        now = pytime.time()
+        if now < entry["until"] or (entry["tried"] and now - entry["tried"] < entry["min_gap"]):
+            return entry["data"]
+        entry["tried"] = now
+
     try:
         data = fetch()
         if data is None or len(data) == 0:
             raise ValueError("empty response")
-        entry.update(data=data, fails=0, until=0.0, last_err="")
+        with lock:
+            entry.update(data=data, fails=0, until=0.0, last_err="")
     except Exception as exc:
-        entry["fails"] += 1
-        wait = min(3600, 300 * (2 ** min(entry["fails"] - 1, 4)))
-        response = getattr(exc, "response", None)
-        retry_hdr = response.headers.get("Retry-After", "") if response is not None else ""
-        retry_sec = int(retry_hdr) if retry_hdr.isdigit() else 0
-        entry["until"] = now + max(wait, retry_sec)
-        entry["last_err"] = type(exc).__name__
+        with lock:
+            entry["fails"] += 1
+            wait = min(3600, 300 * (2 ** min(entry["fails"] - 1, 4)))
+            response = getattr(exc, "response", None)
+            retry_hdr = response.headers.get("Retry-After", "") if response is not None else ""
+            retry_sec = int(retry_hdr) if retry_hdr.isdigit() else 0
+            entry["until"] = pytime.time() + max(wait, retry_sec)
+            entry["last_err"] = type(exc).__name__
     return entry["data"]
 
 
 def guard_snapshot(prefixes=None):
     now = pytime.time()
     rows = []
-    for key, entry in sorted(guard_store().items()):
+    with guard_lock():
+        snapshot_items = sorted(guard_store().items())
+    for key, entry in snapshot_items:
         if prefixes and not any(key.startswith(p) for p in prefixes):
             continue
         rem_wait = max(0.0, entry.get("until", 0.0) - now)
@@ -308,6 +386,7 @@ def history(symbol, interval, period, cache_bucket=0):
     def fetch():
         raw_df = yf.Ticker(symbol).history(interval=interval, period=period, auto_adjust=False)
         return _extract_close(raw_df)
+
     data = guarded(f"yf:{symbol}|{interval}|{period}", fetch, min_gap=MIN_GAP)
     return data if isinstance(data, pd.DataFrame) else pd.DataFrame()
 
@@ -413,7 +492,7 @@ def _fetch_single_feed(source: str, url: str):
     try:
         items = _parse_rss_items(raw)
         parsed = []
-        for title, link, when in items[:14]:
+        for title, link, when in items[:18]:
             clean_title = html.unescape(re.sub(r"<[^>]+>", "", title)).strip()
             clean_link = html.unescape(link).strip()
             norm_title = re.sub(r"\s+-\s+[^-]{2,40}$", "", clean_title).strip().lower()
@@ -430,7 +509,10 @@ def headlines(cache_bucket=0):
     out, seen, failed = [], set(), []
     with ThreadPoolExecutor(max_workers=len(RSS_FEEDS)) as pool:
         futures = [pool.submit(_fetch_single_feed, src, url) for src, url in RSS_FEEDS.items()]
-        results = {fut.result()[0]: fut.result()[1] for fut in as_completed(futures)}
+        results = {}
+        for fut in as_completed(futures):
+            src, rows = fut.result()
+            results[src] = rows
     for source in RSS_FEEDS:
         rows = results.get(source, [])
         if not rows:
@@ -441,7 +523,7 @@ def headlines(cache_bucket=0):
                 seen.add(dedupe_key)
                 out.append((stamp, clean_title, clean_link, src))
     out.sort(key=lambda row: row[0].timestamp() if pd.notna(row[0]) else 0.0, reverse=True)
-    return out[:28], failed
+    return out[:36], failed
 
 
 def session_myt(now_myt: pd.Timestamp) -> str:
@@ -455,20 +537,24 @@ def session_myt(now_myt: pd.Timestamp) -> str:
     return "NY / Late (MYT)"
 
 
+def _matched_words(text: str, patterns):
+    return [word for word, pat in patterns if pat.search(text)]
+
+
 def _headline_tag(title: str) -> str:
-    low = title.lower()
-    for tag, words in MACRO_TAGS:
-        if any(w in low for w in words):
+    for tag, pat in MACRO_TAG_PATTERNS:
+        if pat.search(title):
             return tag
     return "FLOW"
 
 
 def _news_impact(title: str, stamp: pd.Timestamp, now_myt: pd.Timestamp):
-    low = title.lower()
     is_today = pd.notna(stamp) and stamp.tz_convert(MYT).date() == now_myt.date()
-    hits = [w for w in HIGH_IMPACT_WORDS if w in low]
-    bull_hits = sum(1 for w in BULLISH_GOLD_WORDS if w in low)
-    bear_hits = sum(1 for w in BEARISH_GOLD_WORDS if w in low)
+    hits = _matched_words(title, HIGH_IMPACT_PATTERNS)
+    bull_words = _matched_words(title, BULLISH_PATTERNS)
+    bear_words = _matched_words(title, BEARISH_PATTERNS)
+    bull_hits = len(bull_words)
+    bear_hits = len(bear_words)
 
     if len(hits) >= 2 or (is_today and len(hits) >= 1):
         level, color, bg = "HIGH", DOWN, "rgba(251,113,133,.2)"
@@ -485,7 +571,191 @@ def _news_impact(title: str, stamp: pd.Timestamp, now_myt: pd.Timestamp):
         bias, bias_col = "VOLATILITY", CYAN
 
     reason = f"Matches: {', '.join(hits[:3])}" if hits else ("Today's session flow" if is_today else "General tape")
-    return level, color, bg, bias, bias_col, reason, is_today
+    return level, color, bg, bias, bias_col, reason, is_today, hits
+
+
+def _build_daily_conclusions(items, now_myt: pd.Timestamp):
+    """Aggregate RSS headlines per MYT calendar day with bias & one-line XAUUSD conclusion."""
+    buckets = {}
+    for stamp, title, _, _ in items:
+        if pd.notna(stamp):
+            day_key = stamp.tz_convert(MYT).date()
+        else:
+            day_key = None
+        entry = buckets.setdefault(
+            day_key,
+            {
+                "total": 0,
+                "high": 0,
+                "bull": 0,
+                "bear": 0,
+                "vol": 0,
+                "tags": Counter(),
+                "drivers": Counter(),
+                "sample_high": "",
+            },
+        )
+        level, _, _, bias, _, _, _, hits = _news_impact(title, stamp, now_myt)
+        tag = _headline_tag(title)
+        entry["total"] += 1
+        entry["tags"][tag] += 1
+        for h in hits:
+            entry["drivers"][h.lower()] += 1
+        if level == "HIGH":
+            entry["high"] += 1
+            if not entry["sample_high"]:
+                entry["sample_high"] = title
+        if bias == "XAU TAILWIND":
+            entry["bull"] += 1
+        elif bias == "XAU HEADWIND":
+            entry["bear"] += 1
+        else:
+            entry["vol"] += 1
+
+    dated_keys = sorted([k for k in buckets if k is not None], reverse=True)
+    if None in buckets:
+        dated_keys.append(None)
+
+    today_date = now_myt.date()
+    rows = []
+    for dk in dated_keys:
+        b = buckets[dk]
+        if dk is None:
+            label = "Undated"
+        elif dk == today_date:
+            label = f"Today ({dk.strftime('%d %b')})"
+        elif (today_date - dk).days == 1:
+            label = f"Yesterday ({dk.strftime('%d %b')})"
+        else:
+            label = dk.strftime("%a %d %b")
+
+        non_flow = [(t, c) for t, c in b["tags"].most_common() if t != "FLOW"]
+        dom_tag = non_flow[0][0] if non_flow else "FLOW"
+        top_drivers = [w for w, _ in b["drivers"].most_common(3)]
+        driver_str = ", ".join(top_drivers) if top_drivers else "broad headlines"
+        dom_desc = TAG_EXPLAINER.get(dom_tag, dom_tag)
+
+        if b["bull"] > b["bear"]:
+            verdict, v_col, v_bg, row_cls = "TAILWIND", UP, "rgba(52,211,153,.18)", "row-bull"
+            stance = "News flow leans supportive for XAUUSD; watch dips for buy-side continuation."
+        elif b["bear"] > b["bull"]:
+            verdict, v_col, v_bg, row_cls = "HEADWIND", DOWN, "rgba(251,113,133,.18)", "row-high"
+            stance = "News flow pressures XAUUSD; rallies face rate/dollar headwinds."
+        elif b["high"] > 0:
+            verdict, v_col, v_bg, row_cls = "VOLATILE", GOLD, "rgba(232,121,249,.18)", "row-med"
+            stance = "Balanced but event-heavy day; expect two-way liquidity sweeps around releases."
+        else:
+            verdict, v_col, v_bg, row_cls = "NEUTRAL", MUTE, "rgba(124,111,155,.16)", ""
+            stance = "Light catalyst density; price likely follows DXY, 10Y yields & technical levels."
+
+        summary = (
+            f"{dom_desc} led ({b['high']} high-impact; keys: {driver_str}). "
+            f"{stance}"
+        )
+        rows.append(
+            {
+                "date_key": dk,
+                "label": label,
+                "total": b["total"],
+                "high": b["high"],
+                "bull": b["bull"],
+                "bear": b["bear"],
+                "vol": b["vol"],
+                "dom_tag": dom_tag,
+                "drivers": driver_str,
+                "verdict": verdict,
+                "v_col": v_col,
+                "v_bg": v_bg,
+                "row_cls": row_cls,
+                "summary": summary,
+            }
+        )
+    return rows
+
+
+def _build_today_conclusion(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, daily_rows, now_myt):
+    """Synthesize live macro pricing + today's RSS balance into a single XAUUSD verdict."""
+    score = 0
+    factors = []
+    reasons = []
+
+    def pct(last, prev):
+        if last is None or not prev:
+            return None
+        return (last / prev - 1.0) * 100.0
+
+    g_pct = pct(gold, gold_prev)
+    d_pct = pct(dxy, dxy_prev)
+    y_diff = (tn - tn_prev) if (tn is not None and tn_prev is not None) else None
+    o_pct = pct(oil, oil_prev)
+
+    if d_pct is not None:
+        if d_pct <= -0.15:
+            score += 1
+            factors.append((f"DXY {d_pct:+.2f}% · XAU+", UP))
+            reasons.append("weaker USD is easing pressure on gold")
+        elif d_pct >= 0.15:
+            score -= 1
+            factors.append((f"DXY {d_pct:+.2f}% · XAU−", DOWN))
+            reasons.append("firm USD is capping gold upside")
+        else:
+            factors.append((f"DXY {d_pct:+.2f}% · Flat", MUTE))
+
+    if y_diff is not None:
+        if y_diff <= -0.02:
+            score += 1
+            factors.append((f"10Y {y_diff:+.3f}% · XAU+", UP))
+            reasons.append("falling yields lower gold's opportunity cost")
+        elif y_diff >= 0.02:
+            score -= 1
+            factors.append((f"10Y {y_diff:+.3f}% · XAU−", DOWN))
+            reasons.append("rising yields weigh on non-yielding gold")
+        else:
+            factors.append((f"10Y {y_diff:+.3f}% · Flat", MUTE))
+
+    if o_pct is not None:
+        if abs(o_pct) >= 1.0:
+            factors.append((f"Oil {o_pct:+.2f}% · Inflation Watch", GOLD))
+            reasons.append("sharp oil move adds inflation/geopolitical risk")
+        else:
+            factors.append((f"Oil {o_pct:+.2f}% · Calm", CYAN))
+
+    today_row = next((r for r in daily_rows if r["date_key"] == now_myt.date()), None)
+    if today_row:
+        if today_row["verdict"] == "TAILWIND":
+            score += 1
+            factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · Bull", UP))
+            reasons.append(f"today's {today_row['dom_tag']} news leans bullish ({today_row['drivers']})")
+        elif today_row["verdict"] == "HEADWIND":
+            score -= 1
+            factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · Bear", DOWN))
+            reasons.append(f"today's {today_row['dom_tag']} news leans bearish ({today_row['drivers']})")
+        else:
+            factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · Mixed", CYAN))
+            if today_row["high"] > 0:
+                reasons.append(f"{today_row['high']} high-impact {today_row['dom_tag']} headline(s) argue for two-way volatility")
+    else:
+        factors.append(("News · No dated items today", MUTE))
+
+    if score >= 2:
+        verdict, v_col, v_bg = "BULLISH BIAS", UP, "rgba(52,211,153,.20)"
+    elif score <= -2:
+        verdict, v_col, v_bg = "BEARISH BIAS", DOWN, "rgba(251,113,133,.20)"
+    elif score == 1:
+        verdict, v_col, v_bg = "SLIGHT BULLISH", UP, "rgba(52,211,153,.14)"
+    elif score == -1:
+        verdict, v_col, v_bg = "SLIGHT BEARISH", DOWN, "rgba(251,113,133,.14)"
+    else:
+        verdict, v_col, v_bg = "MIXED / RANGE", GOLD, "rgba(232,121,249,.18)"
+
+    gold_txt = f"XAU is {g_pct:+.2f}% today" if g_pct is not None else "Live XAU proxy unavailable"
+    reason_txt = "; ".join(reasons) if reasons else "macro drivers and news flow are mostly flat"
+    summary = (
+        f"{gold_txt} — {reason_txt}. "
+        f"Score: {score:+d} (DXY + 10Y + today's RSS balance). "
+        f"For intraday execution, confirm catalyst spikes against DXY and US 10Y direction before chasing breakouts."
+    )
+    return verdict, v_col, v_bg, summary, factors
 
 
 def _source_badge(src):
@@ -526,10 +796,10 @@ def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev):
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=8, r=8, t=6, b=6),
-        height=205,
+        margin=dict(l=8, r=8, t=4, b=4),
+        height=195,
         showlegend=True,
-        legend=dict(orientation="h", y=-0.14, x=0.5, xanchor="center", font=dict(color="#CBD5E1", size=10)),
+        legend=dict(orientation="h", y=-0.16, x=0.5, xanchor="center", font=dict(color="#CBD5E1", size=10)),
         annotations=[dict(text="Macro Mix", x=0.5, y=0.5, font=dict(size=12, color="#E9D5FF"), showarrow=False)],
     )
     return fig
@@ -538,7 +808,7 @@ def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev):
 def _lollipop_trend(df_5m: pd.DataFrame, mode: str):
     if df_5m.empty:
         fig = go.Figure()
-        fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=205)
+        fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=175)
         return fig
     s = df_5m["Close"].copy()
     s.index = s.index.tz_convert(MYT)
@@ -552,19 +822,37 @@ def _lollipop_trend(df_5m: pd.DataFrame, mode: str):
     y_val = [float(v) for v in grp.values]
     base = min(y_val) * 0.999 if y_val else 0
 
-    fig = go.Figure()
+    stem_x, stem_y = [], []
     for x, y in zip(x_lbl, y_val):
-        fig.add_trace(go.Scatter(x=[x, x], y=[base, y], mode="lines", line=dict(color="#A855F7", width=2), hoverinfo="skip", showlegend=False))
+        stem_x.extend([x, x, None])
+        stem_y.extend([base, y, None])
+
+    fig = go.Figure()
     fig.add_trace(
         go.Scatter(
-            x=x_lbl, y=y_val, mode="markers",
+            x=stem_x,
+            y=stem_y,
+            mode="lines",
+            line=dict(color="#A855F7", width=2),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=x_lbl,
+            y=y_val,
+            mode="markers",
             marker=dict(color="#F0ABFC", size=8, line=dict(color="#FFFFFF", width=1)),
-            hovertemplate="%{x} MYT<br>%{y:,.2f}<extra></extra>", showlegend=False,
+            hovertemplate="%{x} MYT<br>%{y:,.2f}<extra></extra>",
+            showlegend=False,
         )
     )
     fig.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=46, r=12, t=8, b=28), height=205,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=46, r=12, t=6, b=26),
+        height=175,
         xaxis=dict(showgrid=False, color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
         yaxis=dict(showgrid=True, gridcolor="rgba(168,85,247,.16)", color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
     )
@@ -576,7 +864,9 @@ def _hbar_chart(items_pairs, title_x, color_hex, ref_val=None):
     vals = [p[1] for p in items_pairs][::-1]
     fig = go.Figure(
         go.Bar(
-            x=vals, y=labels, orientation="h",
+            x=vals,
+            y=labels,
+            orientation="h",
             marker=dict(color=vals, colorscale=[[0, "#5B21B6"], [0.55, "#A855F7"], [1, color_hex]], line=dict(width=0)),
             hovertemplate="%{y}: %{x}<extra></extra>",
         )
@@ -584,20 +874,47 @@ def _hbar_chart(items_pairs, title_x, color_hex, ref_val=None):
     if ref_val is not None:
         fig.add_vline(x=ref_val, line_dash="solid", line_color="#F5C451", line_width=1.4)
     fig.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=8, r=12, t=6, b=28), height=245,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=8, r=12, t=6, b=26),
+        height=230,
         xaxis=dict(title=title_x, showgrid=False, color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
         yaxis=dict(showgrid=False, color="#F5F3FF", tickfont=dict(size=11)),
     )
     return fig
 
 
+def _daily_sentiment_chart(daily_rows):
+    dated = [r for r in daily_rows if r["date_key"] is not None][:7][::-1]
+    if not dated:
+        fig = go.Figure()
+        fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=210)
+        return fig
+    labels = [r["label"] for r in dated]
+    fig = go.Figure()
+    fig.add_trace(go.Bar(name="Tailwind", x=labels, y=[r["bull"] for r in dated], marker_color=UP))
+    fig.add_trace(go.Bar(name="Volatility", x=labels, y=[r["vol"] for r in dated], marker_color=CYAN))
+    fig.add_trace(go.Bar(name="Headwind", x=labels, y=[r["bear"] for r in dated], marker_color=DOWN))
+    fig.update_layout(
+        barmode="stack",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=30, r=10, t=8, b=28),
+        height=210,
+        legend=dict(orientation="h", y=1.16, x=0.5, xanchor="center", font=dict(color="#CBD5E1", size=10)),
+        xaxis=dict(showgrid=False, color="#E9D5FF", tickfont=dict(size=10, family="IBM Plex Mono")),
+        yaxis=dict(showgrid=True, gridcolor="rgba(168,85,247,.16)", color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
+    )
+    return fig
+
+
 def _reset_guards_and_caches():
     st.session_state["force_tick"] = st.session_state.get("force_tick", 0) + 1
-    for entry in guard_store().values():
-        entry["tried"] = entry["until"] = 0.0
-        entry["fails"] = 0
-        entry["last_err"] = ""
+    with guard_lock():
+        for entry in guard_store().values():
+            entry["tried"] = entry["until"] = 0.0
+            entry["fails"] = 0
+            entry["last_err"] = ""
     history.clear()
     headlines.clear()
 
@@ -613,21 +930,25 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             f'<div class="bi-top">'
             f'<div class="bi-title-wrap"><span class="bi-title">Performance</span>'
             f'<span class="bi-pill">XAUUSD · {html.escape(sess_lbl)}</span></div>'
-            f'<div class="bi-meta">MYT {now_myt:%d %b %I:%M:%S %p} · {"AUTO "+str(refresh_sec)+"s" if auto_refresh else "PAUSED"}</div>'
+            f'<div class="bi-meta">MYT {now_myt:%d %b %I:%M:%S %p} · {"AUTO " + str(refresh_sec) + "s" if auto_refresh else "PAUSED"}</div>'
             f"</div>",
             unsafe_allow_html=True,
         )
     with t_m:
         topic_filter = st.radio(
-            "Lens", ["All", "Macro/Rates", "Oil/Geo", "Gold/FX"],
-            horizontal=True, label_visibility="collapsed",
+            "Lens",
+            ["All", "Macro/Rates", "Oil/Geo", "Gold/FX"],
+            horizontal=True,
+            label_visibility="collapsed",
+            key="topic_filter",
         )
     with t_r:
         if st.button("↻ Sync", use_container_width=True):
             _reset_guards_and_caches()
             st.rerun()
 
-    gold_title, gold, gold_prev, gold_note, gold_sym = gold_quote_with_fallback(cache_bucket=cache_bucket)
+    _, gold, gold_prev, _, gold_sym = gold_quote_with_fallback(cache_bucket=cache_bucket)
+    gold_title = f"GOLD · {gold_sym}" + ("" if gold_sym == GOLD_TICKERS[0][0] else f" ←{GOLD_TICKERS[0][0]}")
     dxy_last, dxy_prev = quote("DX-Y.NYB", cache_bucket=cache_bucket)
     tn_last, tn_prev = quote("^TNX", cache_bucket=cache_bucket)
     oil_title, oil_last, oil_prev, oil_note = oil_quote_with_fallback(cache_bucket=cache_bucket)
@@ -640,9 +961,14 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     gold_5m = history(gold_sym, "5m", "5d", cache_bucket=cache_bucket)
     items, failed = headlines(cache_bucket=cache_bucket)
 
+    daily_rows = _build_daily_conclusions(items, now_myt)
+    verdict, v_col, v_bg, conc_summary, conc_factors = _build_today_conclusion(
+        gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev, oil_last, oil_prev, daily_rows, now_myt
+    )
+
     today_scored = []
     for stamp, title, link, src in items:
-        level, col, bg, bias, bias_col, reason, is_today = _news_impact(title, stamp, now_myt)
+        level, col, bg, bias, bias_col, reason, is_today, _ = _news_impact(title, stamp, now_myt)
         rank = (1 if is_today else 0, {"HIGH": 3, "MED": 2, "LOW": 1}[level], stamp.timestamp() if pd.notna(stamp) else 0.0)
         today_scored.append((rank, stamp, title, link, src, level, col, bg, bias, bias_col, reason, is_today))
     today_scored.sort(key=lambda r: r[0], reverse=True)
@@ -678,26 +1004,91 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         unsafe_allow_html=True,
     )
 
+    chips_html = "".join(
+        f'<span class="conc-chip" style="color:{c};border-color:{c}55">{html.escape(txt)}</span>'
+        for txt, c in conc_factors
+    )
+    st.markdown(
+        f'<div class="conclusion-box">'
+        f'<div class="conc-head">'
+        f'<span class="conc-title">🧭 Today\'s XAUUSD Conclusion (Macro + Rates + News)</span>'
+        f'<span class="conc-verdict" style="color:{v_col};background:{v_bg};border:1px solid {v_col}66">{verdict}</span>'
+        f"</div>"
+        f'<div class="conc-summary">{html.escape(conc_summary)}</div>'
+        f'<div class="conc-factors">{chips_html}</div>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
     top_l, top_c, top_r = st.columns([1.15, 1.05, 1.45])
     with top_l:
+        with st.container(border=True):
+            st.markdown(
+                '<div class="kpi-quad">'
+                f'<div class="kpi-cell"><div class="kpi-icon">⚜️</div><div class="kpi-num">{f"{gold:,.2f}" if gold else "n/a"}</div><div class="kpi-lbl">{html.escape(gold_title)}</div><div class="kpi-sub" style="color:{g_col}">{g_pct}</div></div>'
+                f'<div class="kpi-cell"><div class="kpi-icon">💵</div><div class="kpi-num">{f"{dxy_last:.2f}" if dxy_last else "n/a"}</div><div class="kpi-lbl">DXY Index</div><div class="kpi-sub" style="color:{d_col}">{d_pct}</div></div>'
+                f'<div class="kpi-cell"><div class="kpi-icon">📉</div><div class="kpi-num">{f"{tn_last:.3f}%" if tn_last else "n/a"}</div><div class="kpi-lbl">US 10Y Yield</div><div class="kpi-sub" style="color:{y_col}">{y_pct}</div></div>'
+                f'<div class="kpi-cell"><div class="kpi-icon">🛢️</div><div class="kpi-num">{f"${oil_last:,.2f}" if oil_last else "n/a"}</div><div class="kpi-lbl">{html.escape(oil_title)}</div><div class="kpi-sub" style="color:{o_col}">{o_pct} · {html.escape(oil_note[:16])}</div></div>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+    with top_c:
+        with st.container(border=True):
+            st.markdown('<div class="bi-panel-title">Macro Volatility Mix</div>', unsafe_allow_html=True)
+            st.plotly_chart(
+                _donut_chart(gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev, oil_last, oil_prev),
+                use_container_width=True,
+                config={"displayModeBar": False},
+            )
+    with top_r:
+        with st.container(border=True):
+            hdr_l, hdr_r = st.columns([2.2, 1.2])
+            with hdr_l:
+                st.markdown('<div class="bi-panel-title">XAU Trend (MYT)</div>', unsafe_allow_html=True)
+            with hdr_r:
+                if hasattr(st, "segmented_control"):
+                    trend_mode = st.segmented_control(
+                        "Res", ["M", "D", "H"], default="M", label_visibility="collapsed", key="trend_mode"
+                    )
+                else:
+                    trend_mode = st.radio(
+                        "Res", ["M", "D", "H"], index=0, horizontal=True, label_visibility="collapsed", key="trend_mode"
+                    )
+            st.plotly_chart(
+                _lollipop_trend(gold_5m, trend_mode or "M"),
+                use_container_width=True,
+                config={"displayModeBar": False},
+            )
+
+    # Per-Day XAUUSD Impact Conclusion Matrix + Daily Sentiment Chart
+    d_l, d_r = st.columns([2.2, 1.1])
+    with d_l:
+        daily_html = []
+        for r in daily_rows:
+            rcls = f' class="{r["row_cls"]}"' if r["row_cls"] else ""
+            daily_html.append(
+                f"<tr{rcls}>"
+                f'<td class="col-day">{html.escape(r["label"])}</td>'
+                f'<td class="col-imp"><span class="imp-pill" style="color:{r["v_col"]};background:{r["v_bg"]};border:1px solid {r["v_col"]}66">{r["verdict"]}</span></td>'
+                f'<td class="col-cnt">{r["total"]} / <span style="color:{DOWN}">{r["high"]}H</span></td>'
+                f'<td class="col-cnt"><span style="color:{UP}">+{r["bull"]}</span> · <span style="color:{DOWN}">−{r["bear"]}</span> · <span style="color:{CYAN}">{r["vol"]}V</span></td>'
+                f'<td class="col-tag"><span class="tag-badge">{html.escape(r["dom_tag"])}</span></td>'
+                f"<td>{html.escape(r['summary'])}</td>"
+                f"</tr>"
+            )
+        empty_daily = '<tr><td class="col-day">--</td><td colspan="5">No dated headlines yet to build daily conclusions.</td></tr>'
         st.markdown(
-            '<div class="bi-panel" style="padding:0;overflow:hidden;height:262px"><div class="kpi-quad">'
-            f'<div class="kpi-cell"><div class="kpi-icon">⚜️</div><div class="kpi-num">{f"{gold:,.2f}" if gold else "n/a"}</div><div class="kpi-lbl">{html.escape(gold_title)}</div><div class="kpi-sub" style="color:{g_col}">{g_pct}</div></div>'
-            f'<div class="kpi-cell"><div class="kpi-icon">💵</div><div class="kpi-num">{f"{dxy_last:.2f}" if dxy_last else "n/a"}</div><div class="kpi-lbl">DXY Index</div><div class="kpi-sub" style="color:{d_col}">{d_pct}</div></div>'
-            f'<div class="kpi-cell"><div class="kpi-icon">📉</div><div class="kpi-num">{f"{tn_last:.3f}%" if tn_last else "n/a"}</div><div class="kpi-lbl">US 10Y Yield</div><div class="kpi-sub" style="color:{y_col}">{y_pct}</div></div>'
-            f'<div class="kpi-cell"><div class="kpi-icon">🛢️</div><div class="kpi-num">{f"${oil_last:,.2f}" if oil_last else "n/a"}</div><div class="kpi-lbl">{html.escape(oil_title)}</div><div class="kpi-sub" style="color:{o_col}">{o_pct} · {html.escape(oil_note[:16])}</div></div>'
-            "</div></div>",
+            f'<div class="bi-table-wrap"><div class="bi-table-head"><span>📅 Daily XAUUSD Impact Conclusion (MYT) · {len(daily_rows)} day(s)</span>'
+            f'<span class="bi-meta">Items / High-Impact · +Bull / −Bear / Vol</span></div>'
+            f'<div class="bi-table-scroll"><table class="bi-grid"><thead><tr>'
+            f'<th class="col-day">Day</th><th class="col-imp">Bias</th><th class="col-cnt">Feed</th><th class="col-cnt">Balance</th><th class="col-tag">Driver</th><th>Daily Conclusion (Rates / News / Macro)</th>'
+            f'</tr></thead><tbody>{"".join(daily_html) or empty_daily}</tbody></table></div></div>',
             unsafe_allow_html=True,
         )
-    with top_c:
-        st.markdown('<div class="bi-panel" style="height:262px"><div class="bi-panel-title">Macro Volatility Mix</div>', unsafe_allow_html=True)
-        st.plotly_chart(_donut_chart(gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev, oil_last, oil_prev), use_container_width=True, config={"displayModeBar": False})
-        st.markdown("</div>", unsafe_allow_html=True)
-    with top_r:
-        st.markdown('<div class="bi-panel" style="height:262px"><div class="bi-panel-title"><span>XAU Trend (MYT)</span>', unsafe_allow_html=True)
-        trend_mode = st.segmented_control("Res", ["M", "D", "H"], default="M", label_visibility="collapsed")
-        st.markdown("</div>", unsafe_allow_html=True)
-        st.plotly_chart(_lollipop_trend(gold_5m, trend_mode or "M"), use_container_width=True, config={"displayModeBar": False})
+    with d_r:
+        with st.container(border=True):
+            st.markdown('<div class="bi-panel-title">Daily News Balance (MYT)</div>', unsafe_allow_html=True)
+            st.plotly_chart(_daily_sentiment_chart(daily_rows), use_container_width=True, config={"displayModeBar": False})
 
     snapshot = guard_snapshot()
     degraded = [row for row in snapshot if row[1] not in ("ok", "idle")]
@@ -724,7 +1115,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     elif topic_filter == "Oil/Geo":
         filtered = [r for r in filtered if _headline_tag(r[1]) in ("OIL/ENERGY", "GEO")]
     elif topic_filter == "Gold/FX":
-        filtered = [r for r in filtered if any(k in r[1].lower() for k in ("gold", "xau", "bullion", "silver"))]
+        filtered = [r for r in filtered if GOLD_FX_PATTERN.search(r[1])]
     if query_txt:
         filtered = [r for r in filtered if query_txt in r[1].lower() or query_txt in r[3].lower()]
 
@@ -738,18 +1129,26 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
 
     b_l, b_c, b_r = st.columns([1.05, 1.05, 1.5])
     with b_l:
-        st.markdown('<div class="bi-panel"><div class="bi-panel-title">Macro Tag Volume</div>', unsafe_allow_html=True)
-        st.plotly_chart(_hbar_chart(top_tags, "Headlines", "#F0ABFC", ref_val=max(1, top_tags[0][1] * 0.7)), use_container_width=True, config={"displayModeBar": False})
-        st.markdown("</div>", unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown('<div class="bi-panel-title">Macro Tag Volume</div>', unsafe_allow_html=True)
+            st.plotly_chart(
+                _hbar_chart(top_tags, "Headlines", "#F0ABFC", ref_val=max(1, top_tags[0][1] * 0.7)),
+                use_container_width=True,
+                config={"displayModeBar": False},
+            )
     with b_c:
-        st.markdown('<div class="bi-panel"><div class="bi-panel-title">Feed Share</div>', unsafe_allow_html=True)
-        st.plotly_chart(_hbar_chart(top_srcs, "Items", "#C084FC", ref_val=max(1, top_srcs[0][1] * 0.7)), use_container_width=True, config={"displayModeBar": False})
-        st.markdown("</div>", unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown('<div class="bi-panel-title">Feed Share</div>', unsafe_allow_html=True)
+            st.plotly_chart(
+                _hbar_chart(top_srcs, "Items", "#C084FC", ref_val=max(1, top_srcs[0][1] * 0.7)),
+                use_container_width=True,
+                config={"displayModeBar": False},
+            )
     with b_r:
         down_txt = f" · <span style='color:{DOWN}'>DOWN: {html.escape(', '.join(failed))}</span>" if failed else ""
         rows_html = []
         for stamp, title, link, src in filtered[:24]:
-            level, col, bg, bias, _, _, _ = _news_impact(title, stamp, now_myt)
+            level, col, bg, bias, _, _, _, _ = _news_impact(title, stamp, now_myt)
             when_str = _fmt_myt_ampm(stamp)
             safe_title = html.escape(title)
             tag = _headline_tag(title)
@@ -760,7 +1159,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
                 else f'<span title="{safe_title}">{safe_title}</span>'
             )
             rows_html.append(
-                f'<tr{row_cls}>'
+                f"<tr{row_cls}>"
                 f'<td class="col-time">{when_str}</td>'
                 f'<td class="col-imp"><span class="imp-pill" style="color:{col};background:{bg};border:1px solid {col}66" title="{html.escape(bias)}">{level}</span></td>'
                 f'<td class="col-src">{_source_badge(src)}</td>'
