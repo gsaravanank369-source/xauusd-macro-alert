@@ -39,7 +39,16 @@ UA = {
         "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     )
 }
-DEFAULT_REFRESH = 300
+DEFAULT_REFRESH = 10800  # 3 hours
+REFRESH_OPTIONS = [30, 60, 120, 300, 600, 1800, 3600, 10800]
+
+
+def _fmt_interval(sec: int) -> str:
+    if sec >= 3600:
+        return f"{sec // 3600}h"
+    if sec >= 60:
+        return f"{sec // 60}m"
+    return f"{sec}s"
 MIN_GAP = 60
 RSS_MIN_GAP = 120
 
@@ -398,6 +407,29 @@ def quote(symbol, cache_bucket=0):
     return float(df["Close"].iloc[-1]), float(df["Close"].iloc[-2])
 
 
+def intraday_quote(symbol, cache_bucket=0):
+    """Return (last, prev_daily_close, bar_note) using latest 5m bar with 1d fallback."""
+    last, prev = quote(symbol, cache_bucket=cache_bucket)
+    live = history(symbol, "5m", "5d", cache_bucket=cache_bucket)
+    note = "1d"
+    if not live.empty:
+        last = float(live["Close"].iloc[-1])
+        note = "5m " + live.index[-1].tz_convert(MYT).strftime("%I:%M %p")
+    return last, prev, note
+
+
+def _vix_regime(vix_val):
+    if vix_val is None:
+        return "n/a", MUTE
+    if vix_val < 15:
+        return "CALM", UP
+    if vix_val < 20:
+        return "NORMAL", CYAN
+    if vix_val < 30:
+        return "ELEVATED", GOLD
+    return "PANIC", DOWN
+
+
 def gold_quote_with_fallback(cache_bucket=0):
     primary_sym = GOLD_TICKERS[0][0]
     for idx, (sym, label) in enumerate(GOLD_TICKERS):
@@ -673,9 +705,12 @@ def _build_daily_conclusions(items, now_myt: pd.Timestamp):
     return rows
 
 
-def _build_today_conclusion(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, daily_rows, now_myt):
-    """Synthesize live macro pricing + today's RSS balance into a single XAUUSD verdict."""
-    score = 0
+def _build_today_conclusion(
+    gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix, vix_prev, daily_rows, now_myt
+):
+    """Weighted macro synthesis: DXY (±2), US 10Y (±2), VIX (+1.5/−0.5), Oil (+0.5 watch), News (±2)."""
+    score = 0.0
+    max_score = 8.0
     factors = []
     reasons = []
 
@@ -688,62 +723,107 @@ def _build_today_conclusion(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oi
     d_pct = pct(dxy, dxy_prev)
     y_diff = (tn - tn_prev) if (tn is not None and tn_prev is not None) else None
     o_pct = pct(oil, oil_prev)
+    v_pct = pct(vix, vix_prev)
 
+    # DXY (weight up to ±2.0 — strongest M5/M15 inverse correlation)
     if d_pct is not None:
-        if d_pct <= -0.15:
-            score += 1
-            factors.append((f"DXY {d_pct:+.2f}% · XAU+", UP))
-            reasons.append("weaker USD is easing pressure on gold")
+        if d_pct <= -0.35:
+            score += 2.0
+            factors.append((f"DXY {d_pct:+.2f}% · +2.0", UP))
+            reasons.append("sharp USD sell-off strongly supports gold")
+        elif d_pct <= -0.15:
+            score += 1.0
+            factors.append((f"DXY {d_pct:+.2f}% · +1.0", UP))
+            reasons.append("softer USD eases pressure on gold")
+        elif d_pct >= 0.35:
+            score -= 2.0
+            factors.append((f"DXY {d_pct:+.2f}% · −2.0", DOWN))
+            reasons.append("strong USD surge heavily caps gold")
         elif d_pct >= 0.15:
-            score -= 1
-            factors.append((f"DXY {d_pct:+.2f}% · XAU−", DOWN))
-            reasons.append("firm USD is capping gold upside")
+            score -= 1.0
+            factors.append((f"DXY {d_pct:+.2f}% · −1.0", DOWN))
+            reasons.append("firm USD leans bearish for gold")
         else:
-            factors.append((f"DXY {d_pct:+.2f}% · Flat", MUTE))
+            factors.append((f"DXY {d_pct:+.2f}% · 0.0", MUTE))
 
+    # US 10Y Yield (weight up to ±2.0 — core real-yield proxy)
     if y_diff is not None:
-        if y_diff <= -0.02:
-            score += 1
-            factors.append((f"10Y {y_diff:+.3f}% · XAU+", UP))
-            reasons.append("falling yields lower gold's opportunity cost")
+        if y_diff <= -0.05:
+            score += 2.0
+            factors.append((f"10Y {y_diff:+.3f}% · +2.0", UP))
+            reasons.append("falling yields sharply boost zero-yield gold")
+        elif y_diff <= -0.02:
+            score += 1.0
+            factors.append((f"10Y {y_diff:+.3f}% · +1.0", UP))
+            reasons.append("dipping yields support gold")
+        elif y_diff >= 0.05:
+            score -= 2.0
+            factors.append((f"10Y {y_diff:+.3f}% · −2.0", DOWN))
+            reasons.append("yield spike weighs heavily on gold")
         elif y_diff >= 0.02:
-            score -= 1
-            factors.append((f"10Y {y_diff:+.3f}% · XAU−", DOWN))
-            reasons.append("rising yields weigh on non-yielding gold")
+            score -= 1.0
+            factors.append((f"10Y {y_diff:+.3f}% · −1.0", DOWN))
+            reasons.append("rising yields add headwind to gold")
         else:
-            factors.append((f"10Y {y_diff:+.3f}% · Flat", MUTE))
+            factors.append((f"10Y {y_diff:+.3f}% · 0.0", MUTE))
 
+    # VIX Fear Gauge (safe-haven tailwind when elevated/spiking; panic-wick warning >30)
+    if vix is not None:
+        regime, r_col = _vix_regime(vix)
+        if vix >= 30:
+            score += 1.5
+            factors.append((f"VIX {vix:.1f} {regime} · +1.5", DOWN))
+            reasons.append("panic-level VIX triggers safe-haven demand and sharp two-way wicks")
+        elif vix >= 20 or (v_pct is not None and v_pct >= 6.0):
+            score += 1.0
+            factors.append((f"VIX {vix:.1f} {regime} · +1.0", GOLD))
+            reasons.append("elevated VIX boosts safe-haven bids")
+        elif v_pct is not None and v_pct <= -5.0 and vix < 16:
+            score -= 0.5
+            factors.append((f"VIX {vix:.1f} {regime} · −0.5", MUTE))
+            reasons.append("fading VIX reduces safe-haven premium")
+        else:
+            factors.append((f"VIX {vix:.1f} {regime} · 0.0", r_col))
+
+        if d_pct is not None and d_pct >= 0.25 and v_pct is not None and v_pct >= 5.0:
+            reasons.append("VIX & DXY rising together signals risk-off cash dash (watch stop hunts)")
+
+    # Oil (weight +0.5 on sharp spike — inflation/geo watch)
     if o_pct is not None:
-        if abs(o_pct) >= 1.0:
-            factors.append((f"Oil {o_pct:+.2f}% · Inflation Watch", GOLD))
+        if abs(o_pct) >= 1.5:
+            score += 0.5 if o_pct > 0 else 0.0
+            tag_w = "+0.5" if o_pct > 0 else "0.0"
+            factors.append((f"Oil {o_pct:+.2f}% · {tag_w}", GOLD))
             reasons.append("sharp oil move adds inflation/geopolitical risk")
         else:
-            factors.append((f"Oil {o_pct:+.2f}% · Calm", CYAN))
+            factors.append((f"Oil {o_pct:+.2f}% · 0.0", CYAN))
 
+    # Today's RSS News Balance (weight up to ±2.0 when high-impact items exist)
     today_row = next((r for r in daily_rows if r["date_key"] == now_myt.date()), None)
     if today_row:
+        w = 2.0 if today_row["high"] >= 2 else 1.5
         if today_row["verdict"] == "TAILWIND":
-            score += 1
-            factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · Bull", UP))
+            score += w
+            factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · +{w:.1f}", UP))
             reasons.append(f"today's {today_row['dom_tag']} news leans bullish ({today_row['drivers']})")
         elif today_row["verdict"] == "HEADWIND":
-            score -= 1
-            factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · Bear", DOWN))
+            score -= w
+            factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · −{w:.1f}", DOWN))
             reasons.append(f"today's {today_row['dom_tag']} news leans bearish ({today_row['drivers']})")
         else:
-            factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · Mixed", CYAN))
+            factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · 0.0", CYAN))
             if today_row["high"] > 0:
                 reasons.append(f"{today_row['high']} high-impact {today_row['dom_tag']} headline(s) argue for two-way volatility")
     else:
         factors.append(("News · No dated items today", MUTE))
 
-    if score >= 2:
+    if score >= 3.0:
         verdict, v_col, v_bg = "BULLISH BIAS", UP, "rgba(52,211,153,.20)"
-    elif score <= -2:
+    elif score <= -3.0:
         verdict, v_col, v_bg = "BEARISH BIAS", DOWN, "rgba(251,113,133,.20)"
-    elif score == 1:
+    elif score >= 1.0:
         verdict, v_col, v_bg = "SLIGHT BULLISH", UP, "rgba(52,211,153,.14)"
-    elif score == -1:
+    elif score <= -1.0:
         verdict, v_col, v_bg = "SLIGHT BEARISH", DOWN, "rgba(251,113,133,.14)"
     else:
         verdict, v_col, v_bg = "MIXED / RANGE", GOLD, "rgba(232,121,249,.18)"
@@ -752,8 +832,8 @@ def _build_today_conclusion(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oi
     reason_txt = "; ".join(reasons) if reasons else "macro drivers and news flow are mostly flat"
     summary = (
         f"{gold_txt} — {reason_txt}. "
-        f"Score: {score:+d} (DXY + 10Y + today's RSS balance). "
-        f"For intraday execution, confirm catalyst spikes against DXY and US 10Y direction before chasing breakouts."
+        f"Weighted score: {score:+.1f} / {max_score:.0f} (DXY 5m + 10Y 5m + VIX + Oil + RSS). "
+        f"Confirm spikes on your live broker chart before entering."
     )
     return verdict, v_col, v_bg, summary, factors
 
@@ -775,19 +855,20 @@ def _fmt_pct(last, prev):
     return f"{arrow} {abs(pct):.2f}%", tone
 
 
-def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev):
+def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix, vix_prev):
     vals = [
         max(0.05, abs((gold / gold_prev - 1) * 100)) if (gold and gold_prev) else 1.0,
         max(0.05, abs((dxy / dxy_prev - 1) * 100)) if (dxy and dxy_prev) else 1.0,
         max(0.05, abs(tn - tn_prev)) if (tn is not None and tn_prev is not None) else 1.0,
         max(0.05, abs((oil / oil_prev - 1) * 100)) if (oil and oil_prev) else 1.0,
+        max(0.05, abs((vix / vix_prev - 1) * 100)) if (vix and vix_prev) else 1.0,
     ]
     fig = go.Figure(
         go.Pie(
-            labels=["XAU Move", "DXY Move", "10Y Shift", "Oil Move"],
+            labels=["XAU", "DXY", "10Y", "Oil", "VIX"],
             values=vals,
             hole=0.68,
-            marker=dict(colors=["#E879F9", "#A855F7", "#6D28D9", "#38BDF8"], line=dict(color="#161024", width=2)),
+            marker=dict(colors=["#E879F9", "#A855F7", "#6D28D9", "#38BDF8", "#FB7185"], line=dict(color="#161024", width=2)),
             textinfo="percent",
             textfont=dict(color="#F5F3FF", size=11, family="IBM Plex Mono"),
             hovertemplate="%{label}: %{value:.3f}<extra></extra>",
@@ -930,7 +1011,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             f'<div class="bi-top">'
             f'<div class="bi-title-wrap"><span class="bi-title">Performance</span>'
             f'<span class="bi-pill">XAUUSD · {html.escape(sess_lbl)}</span></div>'
-            f'<div class="bi-meta">MYT {now_myt:%d %b %I:%M:%S %p} · {"AUTO " + str(refresh_sec) + "s" if auto_refresh else "PAUSED"}</div>'
+            f'<div class="bi-meta">MYT {now_myt:%d %b %I:%M:%S %p} · {"AUTO " + _fmt_interval(refresh_sec) if auto_refresh else "MANUAL SYNC"}</div>'
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -949,13 +1030,16 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
 
     _, gold, gold_prev, _, gold_sym = gold_quote_with_fallback(cache_bucket=cache_bucket)
     gold_title = f"GOLD · {gold_sym}" + ("" if gold_sym == GOLD_TICKERS[0][0] else f" ←{GOLD_TICKERS[0][0]}")
-    dxy_last, dxy_prev = quote("DX-Y.NYB", cache_bucket=cache_bucket)
-    tn_last, tn_prev = quote("^TNX", cache_bucket=cache_bucket)
+    dxy_last, dxy_prev, dxy_note = intraday_quote("DX-Y.NYB", cache_bucket=cache_bucket)
+    tn_last, tn_prev, tn_note = intraday_quote("^TNX", cache_bucket=cache_bucket)
+    vix_last, vix_prev, vix_note = intraday_quote("^VIX", cache_bucket=cache_bucket)
     oil_title, oil_last, oil_prev, oil_note = oil_quote_with_fallback(cache_bucket=cache_bucket)
 
     g_pct, g_col = _fmt_pct(gold, gold_prev)
     d_pct, d_col = _fmt_pct(dxy_last, dxy_prev)
     y_pct, y_col = _fmt_pct(tn_last, tn_prev)
+    v_pct, v_col_pct = _fmt_pct(vix_last, vix_prev)
+    vix_regime_lbl, vix_regime_col = _vix_regime(vix_last)
     o_pct, o_col = _fmt_pct(oil_last, oil_prev)
 
     gold_5m = history(gold_sym, "5m", "5d", cache_bucket=cache_bucket)
@@ -963,7 +1047,8 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
 
     daily_rows = _build_daily_conclusions(items, now_myt)
     verdict, v_col, v_bg, conc_summary, conc_factors = _build_today_conclusion(
-        gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev, oil_last, oil_prev, daily_rows, now_myt
+        gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev, oil_last, oil_prev,
+        vix_last, vix_prev, daily_rows, now_myt
     )
 
     today_scored = []
@@ -1011,7 +1096,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     st.markdown(
         f'<div class="conclusion-box">'
         f'<div class="conc-head">'
-        f'<span class="conc-title">🧭 Today\'s XAUUSD Conclusion (Macro + Rates + News)</span>'
+        f'<span class="conc-title">🧭 Today\'s XAUUSD Conclusion (Weighted: DXY 5m · 10Y 5m · VIX · Oil · News)</span>'
         f'<span class="conc-verdict" style="color:{v_col};background:{v_bg};border:1px solid {v_col}66">{verdict}</span>'
         f"</div>"
         f'<div class="conc-summary">{html.escape(conc_summary)}</div>'
@@ -1026,9 +1111,9 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             st.markdown(
                 '<div class="kpi-quad">'
                 f'<div class="kpi-cell"><div class="kpi-icon">⚜️</div><div class="kpi-num">{f"{gold:,.2f}" if gold else "n/a"}</div><div class="kpi-lbl">{html.escape(gold_title)}</div><div class="kpi-sub" style="color:{g_col}">{g_pct}</div></div>'
-                f'<div class="kpi-cell"><div class="kpi-icon">💵</div><div class="kpi-num">{f"{dxy_last:.2f}" if dxy_last else "n/a"}</div><div class="kpi-lbl">DXY Index</div><div class="kpi-sub" style="color:{d_col}">{d_pct}</div></div>'
-                f'<div class="kpi-cell"><div class="kpi-icon">📉</div><div class="kpi-num">{f"{tn_last:.3f}%" if tn_last else "n/a"}</div><div class="kpi-lbl">US 10Y Yield</div><div class="kpi-sub" style="color:{y_col}">{y_pct}</div></div>'
-                f'<div class="kpi-cell"><div class="kpi-icon">🛢️</div><div class="kpi-num">{f"${oil_last:,.2f}" if oil_last else "n/a"}</div><div class="kpi-lbl">{html.escape(oil_title)}</div><div class="kpi-sub" style="color:{o_col}">{o_pct} · {html.escape(oil_note[:16])}</div></div>'
+                f'<div class="kpi-cell"><div class="kpi-icon">💵</div><div class="kpi-num">{f"{dxy_last:.2f}" if dxy_last else "n/a"}</div><div class="kpi-lbl">DXY Index</div><div class="kpi-sub" style="color:{d_col}">{d_pct} · {html.escape(dxy_note)}</div></div>'
+                f'<div class="kpi-cell"><div class="kpi-icon">📉</div><div class="kpi-num">{f"{tn_last:.3f}%" if tn_last else "n/a"}</div><div class="kpi-lbl">US 10Y Yield</div><div class="kpi-sub" style="color:{y_col}">{y_pct} · {html.escape(tn_note)}</div></div>'
+                f'<div class="kpi-cell"><div class="kpi-icon">⚡</div><div class="kpi-num" style="color:{vix_regime_col}">{f"{vix_last:.2f}" if vix_last else "n/a"}</div><div class="kpi-lbl">VIX · {vix_regime_lbl}</div><div class="kpi-sub" style="color:{v_col_pct}">{v_pct} · Oil {o_pct}</div></div>'
                 "</div>",
                 unsafe_allow_html=True,
             )
@@ -1036,7 +1121,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         with st.container(border=True):
             st.markdown('<div class="bi-panel-title">Macro Volatility Mix</div>', unsafe_allow_html=True)
             st.plotly_chart(
-                _donut_chart(gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev, oil_last, oil_prev),
+                _donut_chart(gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev, oil_last, oil_prev, vix_last, vix_prev),
                 use_container_width=True,
                 config={"displayModeBar": False},
             )
@@ -1181,9 +1266,9 @@ def main():
     with st.expander("Controls & Auto-refresh", expanded=False):
         c1, c2, c3, c4 = st.columns([1.2, 2, 1.4, 1.2])
         with c1:
-            auto_refresh = st.toggle("Auto-refresh", value=True)
+            auto_refresh = st.toggle("Auto-refresh", value=False)
         with c2:
-            refresh_sec = st.select_slider("Interval (s)", options=[30, 60, 120, 300, 600], value=DEFAULT_REFRESH)
+            refresh_sec = st.select_slider("Interval", options=REFRESH_OPTIONS, value=DEFAULT_REFRESH, format_func=_fmt_interval)
         with c3:
             source_filter = st.selectbox("Source", ["All", *RSS_FEEDS.keys()], index=0)
         with c4:
