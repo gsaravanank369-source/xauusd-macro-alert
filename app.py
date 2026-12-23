@@ -1051,21 +1051,17 @@ def _tv_widget_html(symbol: str, interval: str, container_id: str, height: int =
         "gridColor": "rgba(148,163,184,0.08)",
         "hide_top_toolbar": False,
         "hide_legend": False,
-        "allow_symbol_change": False,
         "save_image": False,
-        "calendar": False,
-        "support_host": "https://www.tradingview.com",
+        "allow_symbol_change": False,
+        "container_id": container_id,
     }
     cfg_json = json.dumps(cfg)
     return (
-        f"<!doctype html><html><head><style>"
-        f"html,body{{margin:0;padding:0;height:{height}px;width:100%;overflow:hidden;background:#0D1014;}}"
-        f"</style></head><body>"
-        f'<div class="tradingview-widget-container" style="height:{height}px;width:100%">'
-        f'<div id="{container_id}" style="height:{height}px;width:100%"></div>'
-        f'<script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>'
-        f"{cfg_json}"
-        f"</script></div></body></html>"
+        f'<div class="tradingview-widget-container" style="height:{height}px;width:100%;margin:0;padding:0;background:#0D1014;">'
+        f'<div id="{container_id}" style="height:{height}px;width:100%;"></div>'
+        f'<script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>'
+        f'<script type="text/javascript">new TradingView.widget({cfg_json});</script>'
+        f"</div>"
     )
 
 
