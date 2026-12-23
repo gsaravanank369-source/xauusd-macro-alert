@@ -272,7 +272,9 @@ table.bi-grid tbody td{padding:7px 12px;vertical-align:middle}
   font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:600;
   border:1px solid rgba(192,132,252,.35);color:#F3E8FF;background:rgba(126,58,242,.28);
 }
-.col-title a,.col-title span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.bi-grid-news{table-layout:fixed;width:100%}
+.col-title{overflow:hidden}
+.col-title a,.col-title span{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 a{color:#F5F3FF!important;text-decoration:none}
 a:hover{color:#F0ABFC!important;text-decoration:underline;text-underline-offset:2px}
 .guard-strip{
@@ -580,13 +582,38 @@ def _headline_tag(title: str) -> str:
     return "FLOW"
 
 
+NEGATION_PREFIX_RE = re.compile(
+    r"(?:no|not|never|unlikely|rules?\s+out|avoids?|averts?|halts?|pauses?|delays?|cancels?|drops?|snaps?)\b(?:\s+\w+){0,3}\s+$",
+    re.I,
+)
+DEESCALATION_RE = re.compile(
+    r"\b(?:ceasefire|peace\s+talks?|de-?escalat\w*|truce|no\s+(?:immediate\s+)?plan\s+to\s+(?:attack|strike))\b",
+    re.I,
+)
+
+
+def _matched_words_unnegated(text: str, patterns):
+    hits = []
+    for word, pat in patterns:
+        m = pat.search(text)
+        if not m:
+            continue
+        prefix = text[max(0, m.start() - 36):m.start()]
+        if NEGATION_PREFIX_RE.search(prefix):
+            continue
+        hits.append(word)
+    return hits
+
+
 def _news_impact(title: str, stamp: pd.Timestamp, now_myt: pd.Timestamp):
     is_today = pd.notna(stamp) and stamp.tz_convert(MYT).date() == now_myt.date()
     hits = _matched_words(title, HIGH_IMPACT_PATTERNS)
-    bull_words = _matched_words(title, BULLISH_PATTERNS)
-    bear_words = _matched_words(title, BEARISH_PATTERNS)
+    bull_words = _matched_words_unnegated(title, BULLISH_PATTERNS)
+    bear_words = _matched_words_unnegated(title, BEARISH_PATTERNS)
     bull_hits = len(bull_words)
     bear_hits = len(bear_words)
+    if DEESCALATION_RE.search(title):
+        bear_hits += 1
 
     if len(hits) >= 2 or (is_today and len(hits) >= 1):
         level, color, bg = "HIGH", DOWN, "rgba(251,113,133,.2)"
@@ -869,9 +896,11 @@ def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix
             values=vals,
             hole=0.68,
             marker=dict(colors=["#E879F9", "#A855F7", "#6D28D9", "#38BDF8", "#FB7185"], line=dict(color="#161024", width=2)),
-            textinfo="percent",
+            text=[f"{(v / sum(vals)) * 100:.0f}%" if sum(vals) and (v / sum(vals)) >= 0.05 else "" for v in vals],
+            textinfo="text",
+            textposition="inside",
             textfont=dict(color="#F5F3FF", size=11, family="IBM Plex Mono"),
-            hovertemplate="%{label}: %{value:.3f}<extra></extra>",
+            hovertemplate="%{label}: %{percent} (%{value:.3f})<extra></extra>",
         )
     )
     fig.update_layout(
@@ -934,7 +963,7 @@ def _lollipop_trend(df_5m: pd.DataFrame, mode: str):
         plot_bgcolor="rgba(0,0,0,0)",
         margin=dict(l=46, r=12, t=6, b=26),
         height=175,
-        xaxis=dict(showgrid=False, color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
+        xaxis=dict(showgrid=False, nticks=8, color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
         yaxis=dict(showgrid=True, gridcolor="rgba(168,85,247,.16)", color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
     )
     return fig
@@ -1255,7 +1284,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         empty = '<tr><td class="col-time">--</td><td class="col-imp">-</td><td class="col-src">-</td><td class="col-tag">-</td><td class="col-title">No headlines match filter.</td></tr>'
         st.markdown(
             f'<div class="bi-table-wrap"><div class="bi-table-head"><span>Live News Matrix (MYT) · {len(filtered)}</span><span>{down_txt}</span></div>'
-            f'<div class="bi-table-scroll"><table class="bi-grid"><thead><tr>'
+            f'<div class="bi-table-scroll"><table class="bi-grid bi-grid-news"><thead><tr>'
             f'<th class="col-time">MYT</th><th class="col-imp">Impact</th><th class="col-src">Source</th><th class="col-tag">Tag</th><th>Headline</th>'
             f'</tr></thead><tbody>{"".join(rows_html) or empty}</tbody></table></div></div>',
             unsafe_allow_html=True,
