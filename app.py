@@ -1038,9 +1038,11 @@ def _reset_guards_and_caches():
     headlines.clear()
 
 
-def _tv_widget_html(symbol: str, interval: str, container_id: str, height: int = 380) -> str:
+def _tv_widget_html(symbol: str, interval: str, container_id: str, height: int = 460) -> str:
     cfg = {
-        "autosize": True,
+        "autosize": False,
+        "width": "100%",
+        "height": height,
         "symbol": symbol,
         "interval": interval,
         "timezone": "Asia/Kuala_Lumpur",
@@ -1058,11 +1060,14 @@ def _tv_widget_html(symbol: str, interval: str, container_id: str, height: int =
     }
     cfg_json = json.dumps(cfg)
     return (
+        f"<!doctype html><html><head><style>"
+        f"html,body{{margin:0;padding:0;height:{height}px;width:100%;overflow:hidden;background:#0D1014;}}"
+        f"</style></head><body>"
         f'<div class="tradingview-widget-container" style="height:{height}px;width:100%">'
-        f'<div id="{container_id}" style="height:100%;width:100%"></div>'
+        f'<div id="{container_id}" style="height:{height}px;width:100%"></div>'
         f'<script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>'
         f"{cfg_json}"
-        f"</script></div>"
+        f"</script></div></body></html>"
     )
 
 
@@ -1302,11 +1307,11 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     with tv_15:
         with st.container(border=True):
             st.markdown('<div class="bi-panel-title">PEPPERSTONE:XAUUSD · 15m (TradingView Live)</div>', unsafe_allow_html=True)
-            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "15", "tv_xau_15m", height=370), height=380)
+            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "15", "tv_xau_15m", height=460), height=470)
     with tv_3:
         with st.container(border=True):
             st.markdown('<div class="bi-panel-title">PEPPERSTONE:XAUUSD · 3m (TradingView Live)</div>', unsafe_allow_html=True)
-            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "3", "tv_xau_3m", height=370), height=380)
+            components.html(_tv_widget_html("PEPPERSTONE:XAUUSD", "3", "tv_xau_3m", height=460), height=470)
 
     cn_verdict, cn_col, cn_bg, cn_summary, cn_chips = _analyze_chart_and_news(gold_5m, gold_15m, verdict)
     cn_chips_html = "".join(
