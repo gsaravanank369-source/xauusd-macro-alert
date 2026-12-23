@@ -29,7 +29,7 @@ FEEDS = {
 }
 
 
-MODEL = "claude-haiku-5-5"
+MODEL = "gemini-3.8-flash"
 TTL = 4 * 3600 - 60  # just under 4h, so each 4h refresh gets a new AI call
 
 SYSTEM = (
@@ -58,37 +58,37 @@ SCHEMA = _obj({
 
 def _api_key():
     try:
-        return st.secrets["ANTHROPIC_API_KEY"]
+        return st.secrets["GEMINI_API_KEY"]
     except Exception:
-        return os.getenv("ANTHROPIC_API_KEY", "")
+        return os.getenv("GEMINI_API_KEY", "")
 
 
 @st.cache_data(ttl=TTL, show_spinner="AI reading the tape...")
 def _ask_ai(_titles, _moves):
     """Underscored args are not hashed, so there is at most one call per TTL."""
     try:
-        body = {
-            "model": MODEL,
-            "max_tokens": 4000,
-            "system": SYSTEM,
-            "messages": [{"role": "user", "content": json.dumps(
-                {"market_moves": _moves, "headlines": [{"id": i, "title": t} for i, t in enumerate(_titles)]})}],
-            "output_config": {"format": {"type": "json_schema", "schema": SCHEMA}},
-        }
+        prompt = json.dumps({"market_moves": _moves,
+                             "headlines": [{"id": i, "title": t} for i, t in enumerate(_titles)]})
         r = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={"x-api-key": _api_key(), "anthropic-version": "2023-06-01"},
-            json=body, timeout=45,
+            f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
+            headers={"x-goog-api-key": _api_key()},
+            json={
+                "systemInstruction": {"parts": [{"text": SYSTEM}]},
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": SCHEMA},
+            },
+            timeout=60,
         )
         r.raise_for_status()
-        data = r.json()
-        out = json.loads(next(b["text"] for b in data["content"] if b["type"] == "text"))
+        parts = r.json()["candidates"][0]["content"]["parts"]
+        out = json.loads("".join(p.get("text", "") for p in parts if not p.get("thought")))
         for n in out["news"]:
             n["title"] = _titles[n["id"]] if 0 <= n["id"] < len(_titles) else ""
         out["at"] = pd.Timestamp.now(tz="Asia/Kuala_Lumpur").strftime("%d %b %I:%M %p")
         return out
     except Exception as exc:  # cached too, so a bad key is not retried every refresh
-        return {"error": type(exc).__name__}
+        code = getattr(getattr(exc, "response", None), "status_code", "")
+        return {"error": f"{type(exc).__name__} {code}".strip()}
 
 
 def _rules(titles, bull_words, bear_words):
