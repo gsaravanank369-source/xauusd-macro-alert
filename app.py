@@ -27,11 +27,11 @@ st.set_page_config(
 
 MYT = pytz.timezone("Asia/Kuala_Lumpur")
 GOLD, CYAN, UP, DOWN, MUTE = (
-    "#E879F9",
-    "#38BDF8",
-    "#34D399",
-    "#FB7185",
-    "#7C6F9B",
+    "#F59E0B",
+    "#60A5FA",
+    "#22C55E",
+    "#EF4444",
+    "#64748B",
 )
 UA = {
     "User-Agent": (
@@ -72,9 +72,9 @@ RSS_FEEDS = {
 }
 
 SOURCE_COLORS = {
-    "Google News": "#C084FC",
-    "FXStreet": "#F472B6",
-    "Investing": "#818CF8",
+    "Google News": "#22C55E",
+    "FXStreet": "#F59E0B",
+    "Investing": "#60A5FA",
 }
 
 MACRO_TAGS = [
@@ -126,138 +126,138 @@ TAG_EXPLAINER = {
 
 st.markdown(
     """<style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
 :root{
-  --rail:#120C1F;
-  --bg:#0E0A17;
-  --card:#161024;
-  --card-2:#1C1430;
-  --line:#7E3AF2;
-  --line-soft:rgba(168,85,247,.34);
-  --ink:#F5F3FF;
-  --muted:#A79BC6;
+  --rail:#090B0E;
+  --bg:#060708;
+  --card:#0D1014;
+  --card-2:#13171C;
+  --line:#1E242B;
+  --line-soft:#1A2027;
+  --ink:#F1F5F9;
+  --muted:#8B95A5;
+  --emerald:#22C55E;
+  --amber:#F59E0B;
+  --red:#EF4444;
 }
 .stApp{
-  background:
-    radial-gradient(950px 380px at 72% 8%, rgba(139,92,246,.16), transparent 62%),
-    radial-gradient(820px 340px at 20% 95%, rgba(217,70,239,.10), transparent 60%),
-    linear-gradient(180deg,#100B1B 0%,#0B0713 100%);
+  background:#060708;
   color:var(--ink);
-  font-family:'Space Grotesk','Inter',system-ui,sans-serif;
+  font-family:'Inter',system-ui,-apple-system,sans-serif;
 }
-.block-container{padding:.85rem .9rem 1.25rem;max-width:1780px}
+.block-container{padding:.85rem .95rem 1.3rem;max-width:1780px}
 header[data-testid="stHeader"]{background:transparent;height:1.8rem}
 div[data-testid="stVerticalBlockBorderWrapper"]{
   background:var(--card)!important;
-  border:1.5px solid var(--line)!important;
+  border:1px solid var(--line)!important;
   border-radius:10px!important;
-  padding:10px 12px!important;
-  box-shadow:0 0 0 1px rgba(192,132,252,.08) inset,0 10px 24px rgba(0,0,0,.38)!important;
+  padding:11px 13px!important;
+  box-shadow:0 8px 24px rgba(0,0,0,.45)!important;
 }
 .bi-top{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
-  background:var(--rail);border:1px solid var(--line-soft);border-radius:10px;
-  padding:8px 14px;margin-bottom:10px;
+  background:var(--card);border:1px solid var(--line);border-radius:10px;
+  padding:9px 14px;margin-bottom:10px;
 }
-.bi-title-wrap{display:flex;align-items:center;gap:10px;font-family:'IBM Plex Mono',monospace}
-.bi-title{font-size:19px;font-weight:700;letter-spacing:.02em;color:#FFFFFF}
+.bi-title-wrap{display:flex;align-items:center;gap:10px;font-family:'Inter',sans-serif}
+.bi-title{font-size:18px;font-weight:700;letter-spacing:-.01em;color:#F8FAFC}
 .bi-pill{
-  font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px;
-  border:1px solid rgba(232,121,249,.45);color:#F5D0FE;background:rgba(168,85,247,.16);
+  font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px;
+  border:1px solid rgba(34,197,94,.38);color:#4ADE80;background:rgba(34,197,94,.12);
 }
 .bi-meta{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .impact-banner{
-  background:linear-gradient(90deg,rgba(45,19,84,.95),rgba(24,14,48,.96),rgba(66,18,64,.88));
-  border:1.5px solid #A855F7;border-radius:10px;
-  padding:10px 14px;margin-bottom:10px;
-  box-shadow:0 0 0 1px rgba(240,171,252,.12) inset,0 10px 26px rgba(0,0,0,.42);
+  background:linear-gradient(180deg,#111419 0%,#0D1014 100%);
+  border:1px solid var(--line);border-radius:10px;
+  padding:11px 14px;margin-bottom:10px;
+  box-shadow:0 8px 24px rgba(0,0,0,.45);
 }
 .impact-head{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
-  margin-bottom:8px;font-family:'IBM Plex Mono',monospace;font-size:11.5px;
+  margin-bottom:9px;font-family:'IBM Plex Mono',monospace;font-size:11px;
 }
-.impact-title{font-weight:700;letter-spacing:.06em;color:#F5D0FE;text-transform:uppercase}
-.impact-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.impact-title{font-weight:600;letter-spacing:.05em;color:#E2E8F0;text-transform:uppercase}
+.impact-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
 .impact-card{
-  background:rgba(14,9,27,.78);border:1px solid rgba(192,132,252,.32);border-radius:8px;
-  padding:8px 10px;min-width:0;
+  background:#12161B;border:1px solid #222933;border-radius:8px;
+  padding:9px 11px;min-width:0;
 }
-.impact-card.high{border-color:rgba(251,113,133,.65);box-shadow:0 0 14px rgba(251,113,133,.12)}
-.impact-card.bull{border-color:rgba(52,211,153,.6);box-shadow:0 0 14px rgba(52,211,153,.1)}
-.impact-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;font-family:'IBM Plex Mono',monospace;font-size:10px}
+.impact-card.high{border-color:rgba(245,158,11,.48);background:linear-gradient(180deg,rgba(245,158,11,.07),#12161B)}
+.impact-card.bull{border-color:rgba(34,197,94,.45);background:linear-gradient(180deg,rgba(34,197,94,.06),#12161B)}
+.impact-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;font-family:'IBM Plex Mono',monospace;font-size:10px}
 .impact-badge{padding:1px 6px;border-radius:4px;font-weight:700;letter-spacing:.04em}
-.impact-hl{font-size:12px;font-weight:600;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.impact-why{font-size:10.5px;color:#C4B5FD;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.impact-hl{font-size:12.5px;font-weight:600;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.impact-why{font-size:10.5px;color:#8B95A5;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .conclusion-box{
-  background:linear-gradient(135deg,rgba(26,16,48,.96),rgba(19,12,35,.98));
-  border:1.5px solid #C084FC;border-radius:10px;
+  background:linear-gradient(180deg,#11151B 0%,#0D1014 100%);
+  border:1px solid #252D37;border-radius:10px;
   padding:12px 14px;margin-bottom:10px;
-  box-shadow:0 0 0 1px rgba(240,171,252,.10) inset,0 12px 26px rgba(0,0,0,.40);
+  box-shadow:0 8px 24px rgba(0,0,0,.45);
 }
 .conc-head{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
-  margin-bottom:6px;
+  margin-bottom:7px;
 }
 .conc-title{
-  font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:700;
-  letter-spacing:.05em;color:#F5D0FE;text-transform:uppercase;
+  font-family:'Inter',sans-serif;font-size:13px;font-weight:600;
+  letter-spacing:.01em;color:#F1F5F9;
 }
 .conc-verdict{
-  font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:700;
-  padding:2px 9px;border-radius:999px;letter-spacing:.04em;
+  font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:700;
+  padding:2px 10px;border-radius:999px;letter-spacing:.04em;
 }
-.conc-summary{font-size:13px;line-height:1.45;color:#F5F3FF;margin-bottom:8px}
+.conc-summary{font-size:13px;line-height:1.5;color:#CBD5E1;margin-bottom:9px}
 .conc-factors{display:flex;flex-wrap:wrap;gap:6px}
 .conc-chip{
   font-family:'IBM Plex Mono',monospace;font-size:10.5px;
-  padding:3px 8px;border-radius:6px;border:1px solid rgba(192,132,252,.32);
-  background:rgba(14,9,27,.72);white-space:nowrap;
+  padding:3px 8px;border-radius:6px;border:1px solid #262E38;
+  background:#12161B;white-space:nowrap;
 }
 .bi-panel-title{
-  font-size:13px;font-weight:600;color:#F8FAFC;margin-bottom:4px;
+  font-size:13px;font-weight:600;color:#F1F5F9;margin-bottom:4px;
   display:flex;align-items:center;justify-content:space-between;gap:8px;
 }
 .kpi-quad{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));height:218px}
 .kpi-cell{
   padding:8px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
-  border-right:1px solid rgba(168,85,247,.28);border-bottom:1px solid rgba(168,85,247,.28);
+  border-right:1px solid var(--line);border-bottom:1px solid var(--line);
 }
 .kpi-cell:nth-child(2n){border-right:none}
 .kpi-cell:nth-last-child(-n+2){border-bottom:none}
-.kpi-icon{font-size:17px;color:#E879F9;margin-bottom:2px;line-height:1}
-.kpi-num{font-family:'IBM Plex Mono',monospace;font-size:20px;font-weight:700;color:#F472B6;font-variant-numeric:tabular-nums;line-height:1.15}
-.kpi-lbl{font-size:11px;color:#E2E8F0;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.kpi-icon{font-size:16px;color:#4ADE80;margin-bottom:2px;line-height:1}
+.kpi-num{font-family:'IBM Plex Mono',monospace;font-size:20px;font-weight:700;color:#F8FAFC;font-variant-numeric:tabular-nums;line-height:1.15}
+.kpi-lbl{font-size:11px;color:#CBD5E1;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .kpi-sub{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .bi-table-wrap{
-  background:var(--card);border:1.5px solid var(--line);border-radius:10px;overflow:hidden;
-  box-shadow:0 12px 28px rgba(0,0,0,.42);margin-bottom:10px;
+  background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;
+  box-shadow:0 8px 24px rgba(0,0,0,.45);margin-bottom:10px;
 }
 .bi-table-head{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
-  padding:9px 14px;background:var(--card-2);border-bottom:1px solid rgba(168,85,247,.32);
-  font-size:13px;font-weight:600;color:#FFFFFF;
+  padding:9px 14px;background:var(--card-2);border-bottom:1px solid var(--line);
+  font-size:13px;font-weight:600;color:#F8FAFC;
 }
 .bi-table-scroll{max-height:420px;overflow-y:auto}
 table.bi-grid{width:100%;border-collapse:collapse;font-size:12.5px}
 table.bi-grid thead th{
   position:sticky;top:0;z-index:2;
-  background:#1F1636;color:#E9D5FF;
-  font-family:'IBM Plex Mono',monospace;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;
-  text-align:left;padding:8px 12px;border-bottom:1px solid rgba(192,132,252,.35);
+  background:#11151A;color:#8B95A5;
+  font-family:'IBM Plex Mono',monospace;font-size:10px;text-transform:uppercase;letter-spacing:.05em;
+  text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);
 }
-table.bi-grid tbody tr{border-bottom:1px solid rgba(126,58,242,.22)}
-table.bi-grid tbody tr.row-high{background:rgba(251,113,133,.11);box-shadow:inset 3px 0 0 #FB7185}
-table.bi-grid tbody tr.row-med{background:rgba(232,121,249,.07);box-shadow:inset 3px 0 0 #E879F9}
-table.bi-grid tbody tr.row-bull{background:rgba(52,211,153,.08);box-shadow:inset 3px 0 0 #34D399}
-table.bi-grid tbody tr:nth-child(even):not(.row-high):not(.row-med):not(.row-bull){background:rgba(36,24,62,.45)}
-table.bi-grid tbody tr:hover{background:rgba(192,132,252,.18)}
-table.bi-grid tbody td{padding:7px 12px;vertical-align:middle}
-.col-time{width:136px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C4B5FD;white-space:nowrap}
+table.bi-grid tbody tr{border-bottom:1px solid #181D24}
+table.bi-grid tbody tr.row-high{background:rgba(239,68,68,.07);box-shadow:inset 3px 0 0 #EF4444}
+table.bi-grid tbody tr.row-med{background:rgba(245,158,11,.06);box-shadow:inset 3px 0 0 #F59E0B}
+table.bi-grid tbody tr.row-bull{background:rgba(34,197,94,.07);box-shadow:inset 3px 0 0 #22C55E}
+table.bi-grid tbody tr:nth-child(even):not(.row-high):not(.row-med):not(.row-bull){background:rgba(255,255,255,.015)}
+table.bi-grid tbody tr:hover{background:#161B22}
+table.bi-grid tbody td{padding:7px 12px;vertical-align:middle;color:#CBD5E1}
+.col-time{width:136px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#8B95A5;white-space:nowrap}
 .col-imp{width:128px;white-space:nowrap}
 .col-src{width:104px;white-space:nowrap}
 .col-tag{width:98px;white-space:nowrap}
-.col-day{width:110px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#E9D5FF;white-space:nowrap}
-.col-cnt{width:88px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#CBD5E1;white-space:nowrap}
+.col-day{width:110px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#F1F5F9;white-space:nowrap}
+.col-cnt{width:88px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#94A3B8;white-space:nowrap}
 .imp-pill{
   display:inline-block;text-align:center;min-width:104px;padding:2px 7px;border-radius:4px;
   font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:700;letter-spacing:.03em;
@@ -270,30 +270,30 @@ table.bi-grid tbody td{padding:7px 12px;vertical-align:middle}
 .tag-badge{
   display:inline-block;text-align:center;min-width:76px;padding:2px 6px;border-radius:4px;
   font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:600;
-  border:1px solid rgba(192,132,252,.35);color:#F3E8FF;background:rgba(126,58,242,.28);
+  border:1px solid #2A323D;color:#CBD5E1;background:#161B22;
 }
 table.bi-grid-news{table-layout:fixed;width:100%}
 .col-title{overflow:hidden}
 .col-title a,.col-title span{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-a{color:#F5F3FF!important;text-decoration:none}
-a:hover{color:#F0ABFC!important;text-decoration:underline;text-underline-offset:2px}
+a{color:#E2E8F0!important;text-decoration:none}
+a:hover{color:#4ADE80!important;text-decoration:underline;text-underline-offset:2px}
 .guard-strip{
   display:flex;align-items:center;flex-wrap:wrap;gap:6px;
-  background:var(--card);border:1px solid var(--line-soft);border-radius:8px;
+  background:var(--card);border:1px solid var(--line);border-radius:8px;
   padding:6px 10px;margin-bottom:10px;
 }
 .pill{
   display:inline-flex;align-items:center;gap:5px;
-  border:1px solid rgba(168,85,247,.32);border-radius:5px;padding:2px 7px;
-  font-family:'IBM Plex Mono',monospace;font-size:10.5px;background:rgba(28,20,48,.85);white-space:nowrap;
+  border:1px solid #262E38;border-radius:5px;padding:2px 7px;
+  font-family:'IBM Plex Mono',monospace;font-size:10.5px;background:#12161B;white-space:nowrap;
 }
 .pill-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
-[data-testid="stExpander"]{background:var(--card)!important;border:1px solid var(--line-soft)!important;border-radius:10px!important;margin-bottom:9px!important}
+[data-testid="stExpander"]{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:10px!important;margin-bottom:9px!important}
 div.stButton > button{
-  background:#22183A!important;color:#F5F3FF!important;border:1px solid rgba(192,132,252,.45)!important;
+  background:#14191F!important;color:#E2E8F0!important;border:1px solid #2A333E!important;
   border-radius:7px!important;font-family:'IBM Plex Mono',monospace!important;font-size:11.5px!important;
 }
-div.stButton > button:hover{border-color:#F0ABFC!important;color:#F0ABFC!important}
+div.stButton > button:hover{border-color:#22C55E!important;color:#4ADE80!important}
 @media(max-width:960px){
   .impact-grid{grid-template-columns:1fr}
 }
@@ -616,9 +616,9 @@ def _news_impact(title: str, stamp: pd.Timestamp, now_myt: pd.Timestamp):
         bear_hits += 1
 
     if len(hits) >= 2 or (is_today and len(hits) >= 1):
-        level, color, bg = "HIGH", DOWN, "rgba(251,113,133,.2)"
+        level, color, bg = "HIGH", DOWN, "rgba(239,68,68,.2)"
     elif hits or _headline_tag(title) in ("RATE/FED", "OIL/ENERGY", "GEO"):
-        level, color, bg = "MED", GOLD, "rgba(232,121,249,.18)"
+        level, color, bg = "MED", GOLD, "rgba(245,158,11,.18)"
     else:
         level, color, bg = "LOW", MUTE, "rgba(124,111,155,.16)"
 
@@ -696,19 +696,19 @@ def _build_daily_conclusions(items, now_myt: pd.Timestamp):
 
         net = b["bull"] - b["bear"]
         if net >= 3 or (net >= 2 and b["high"] >= 2):
-            verdict, v_col, v_bg, row_cls = "STRONG BULLISH", UP, "rgba(52,211,153,.24)", "row-bull"
+            verdict, v_col, v_bg, row_cls = "STRONG BULLISH", UP, "rgba(34,197,94,.24)", "row-bull"
             stance = "Strong bullish news day for XAUUSD — buyers favored."
         elif net > 0:
-            verdict, v_col, v_bg, row_cls = "BULLISH", UP, "rgba(52,211,153,.16)", "row-bull"
+            verdict, v_col, v_bg, row_cls = "BULLISH", UP, "rgba(34,197,94,.16)", "row-bull"
             stance = "Bullish news lean for XAUUSD — supportive backdrop."
         elif net <= -3 or (net <= -2 and b["high"] >= 2):
-            verdict, v_col, v_bg, row_cls = "STRONG BEARISH", DOWN, "rgba(251,113,133,.24)", "row-high"
+            verdict, v_col, v_bg, row_cls = "STRONG BEARISH", DOWN, "rgba(239,68,68,.24)", "row-high"
             stance = "Strong bearish news day for XAUUSD — sellers favored."
         elif net < 0:
-            verdict, v_col, v_bg, row_cls = "BEARISH", DOWN, "rgba(251,113,133,.16)", "row-high"
+            verdict, v_col, v_bg, row_cls = "BEARISH", DOWN, "rgba(239,68,68,.16)", "row-high"
             stance = "Bearish news lean for XAUUSD — rallies face pressure."
         elif b["high"] > 0:
-            verdict, v_col, v_bg, row_cls = "VOLATILE", GOLD, "rgba(232,121,249,.18)", "row-med"
+            verdict, v_col, v_bg, row_cls = "VOLATILE", GOLD, "rgba(245,158,11,.18)", "row-med"
             stance = "Mixed high-impact news — expect two-way swings."
         else:
             verdict, v_col, v_bg, row_cls = "NEUTRAL", MUTE, "rgba(124,111,155,.16)", ""
@@ -849,19 +849,19 @@ def _build_today_conclusion(
         factors.append(("News · None today", MUTE))
 
     if score >= 4.0:
-        verdict, v_col, v_bg = "STRONG BULLISH", UP, "rgba(52,211,153,.24)"
+        verdict, v_col, v_bg = "STRONG BULLISH", UP, "rgba(34,197,94,.24)"
         headline = "Today XAUUSD is rising strongly — Strong Bullish."
     elif score >= 1.5:
-        verdict, v_col, v_bg = "BULLISH", UP, "rgba(52,211,153,.16)"
+        verdict, v_col, v_bg = "BULLISH", UP, "rgba(34,197,94,.16)"
         headline = "Today XAUUSD leans higher — Bullish."
     elif score <= -4.0:
-        verdict, v_col, v_bg = "STRONG BEARISH", DOWN, "rgba(251,113,133,.24)"
+        verdict, v_col, v_bg = "STRONG BEARISH", DOWN, "rgba(239,68,68,.24)"
         headline = "Today XAUUSD is falling strongly — Strong Bearish."
     elif score <= -1.5:
-        verdict, v_col, v_bg = "BEARISH", DOWN, "rgba(251,113,133,.16)"
+        verdict, v_col, v_bg = "BEARISH", DOWN, "rgba(239,68,68,.16)"
         headline = "Today XAUUSD leans lower — Bearish."
     else:
-        verdict, v_col, v_bg = "RANGE / NEUTRAL", GOLD, "rgba(232,121,249,.18)"
+        verdict, v_col, v_bg = "RANGE / NEUTRAL", GOLD, "rgba(245,158,11,.18)"
         headline = "Today XAUUSD is mixed — Range / Neutral."
 
     gold_txt = (
@@ -873,7 +873,7 @@ def _build_today_conclusion(
 
 
 def _source_badge(src):
-    base = SOURCE_COLORS.get(src, "#C084FC")
+    base = SOURCE_COLORS.get(src, "#22C55E")
     return (
         f'<span class="src-badge" style="--sc:{base};--sc-b:{base}66;--sc-bg:{base}1F">'
         f"{html.escape(src)}</span>"
@@ -902,7 +902,7 @@ def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix
             labels=["XAU", "DXY", "10Y", "Oil", "VIX"],
             values=vals,
             hole=0.68,
-            marker=dict(colors=["#E879F9", "#A855F7", "#6D28D9", "#38BDF8", "#FB7185"], line=dict(color="#161024", width=2)),
+            marker=dict(colors=["#22C55E", "#60A5FA", "#475569", "#F59E0B", "#EF4444"], line=dict(color="#0D1014", width=2)),
             text=[f"{(v / sum(vals)) * 100:.0f}%" if sum(vals) and (v / sum(vals)) >= 0.05 else "" for v in vals],
             textinfo="text",
             textposition="inside",
@@ -917,7 +917,7 @@ def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix
         height=195,
         showlegend=True,
         legend=dict(orientation="h", y=-0.16, x=0.5, xanchor="center", font=dict(color="#CBD5E1", size=10)),
-        annotations=[dict(text="Macro Mix", x=0.5, y=0.5, font=dict(size=12, color="#E9D5FF"), showarrow=False)],
+        annotations=[dict(text="Macro Mix", x=0.5, y=0.5, font=dict(size=12, color="#CBD5E1"), showarrow=False)],
     )
     return fig
 
@@ -950,7 +950,7 @@ def _lollipop_trend(df_5m: pd.DataFrame, mode: str):
             x=stem_x,
             y=stem_y,
             mode="lines",
-            line=dict(color="#A855F7", width=2),
+            line=dict(color="#16A34A", width=2),
             hoverinfo="skip",
             showlegend=False,
         )
@@ -960,7 +960,7 @@ def _lollipop_trend(df_5m: pd.DataFrame, mode: str):
             x=x_lbl,
             y=y_val,
             mode="markers",
-            marker=dict(color="#F0ABFC", size=8, line=dict(color="#FFFFFF", width=1)),
+            marker=dict(color="#4ADE80", size=8, line=dict(color="#0D1014", width=1)),
             hovertemplate="%{x} MYT<br>%{y:,.2f}<extra></extra>",
             showlegend=False,
         )
@@ -970,8 +970,8 @@ def _lollipop_trend(df_5m: pd.DataFrame, mode: str):
         plot_bgcolor="rgba(0,0,0,0)",
         margin=dict(l=46, r=12, t=6, b=26),
         height=175,
-        xaxis=dict(showgrid=False, nticks=8, color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
-        yaxis=dict(showgrid=True, gridcolor="rgba(168,85,247,.16)", color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
+        xaxis=dict(showgrid=False, nticks=8, color="#8B95A5", tickfont=dict(size=10, family="IBM Plex Mono")),
+        yaxis=dict(showgrid=True, gridcolor="rgba(148,163,184,.12)", color="#8B95A5", tickfont=dict(size=10, family="IBM Plex Mono")),
     )
     return fig
 
@@ -984,18 +984,18 @@ def _hbar_chart(items_pairs, title_x, color_hex, ref_val=None):
             x=vals,
             y=labels,
             orientation="h",
-            marker=dict(color=vals, colorscale=[[0, "#5B21B6"], [0.55, "#A855F7"], [1, color_hex]], line=dict(width=0)),
+            marker=dict(color=vals, colorscale=[[0, "#14532D"], [0.55, "#16A34A"], [1, color_hex]], line=dict(width=0)),
             hovertemplate="%{y}: %{x}<extra></extra>",
         )
     )
     if ref_val is not None:
-        fig.add_vline(x=ref_val, line_dash="solid", line_color="#F5C451", line_width=1.4)
+        fig.add_vline(x=ref_val, line_dash="solid", line_color="#F59E0B", line_width=1.4)
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         margin=dict(l=8, r=12, t=6, b=26),
         height=230,
-        xaxis=dict(title=title_x, showgrid=False, color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
+        xaxis=dict(title=title_x, showgrid=False, color="#8B95A5", tickfont=dict(size=10, family="IBM Plex Mono")),
         yaxis=dict(showgrid=False, color="#F5F3FF", tickfont=dict(size=11)),
     )
     return fig
@@ -1019,8 +1019,8 @@ def _daily_sentiment_chart(daily_rows):
         margin=dict(l=30, r=10, t=8, b=28),
         height=210,
         legend=dict(orientation="h", y=1.16, x=0.5, xanchor="center", font=dict(color="#CBD5E1", size=10)),
-        xaxis=dict(showgrid=False, color="#E9D5FF", tickfont=dict(size=10, family="IBM Plex Mono")),
-        yaxis=dict(showgrid=True, gridcolor="rgba(168,85,247,.16)", color="#A79BC6", tickfont=dict(size=10, family="IBM Plex Mono")),
+        xaxis=dict(showgrid=False, color="#CBD5E1", tickfont=dict(size=10, family="IBM Plex Mono")),
+        yaxis=dict(showgrid=True, gridcolor="rgba(148,163,184,.12)", color="#8B95A5", tickfont=dict(size=10, family="IBM Plex Mono")),
     )
     return fig
 
@@ -1119,7 +1119,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         f'<div class="impact-banner">'
         f'<div class="impact-head">'
         f'<span class="impact-title">⚡ Today\'s News Impact Highlight (MYT {now_myt:%d %b})</span>'
-        f'<span class="bi-meta">TODAY ITEMS: <strong style="color:#F5D0FE">{today_cnt}</strong> · HIGH IMPACT: <strong style="color:{DOWN}">{high_cnt}</strong></span>'
+        f'<span class="bi-meta">TODAY ITEMS: <strong style="color:#4ADE80">{today_cnt}</strong> · HIGH IMPACT: <strong style="color:{DOWN}">{high_cnt}</strong></span>'
         f"</div>"
         f'<div class="impact-grid">{"".join(cards_html)}</div>'
         f"</div>",
@@ -1254,7 +1254,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         with st.container(border=True):
             st.markdown('<div class="bi-panel-title">Macro Tag Volume</div>', unsafe_allow_html=True)
             st.plotly_chart(
-                _hbar_chart(top_tags, "Headlines", "#F0ABFC", ref_val=max(1, top_tags[0][1] * 0.7)),
+                _hbar_chart(top_tags, "Headlines", "#22C55E", ref_val=max(1, top_tags[0][1] * 0.7)),
                 use_container_width=True,
                 config={"displayModeBar": False},
             )
@@ -1262,7 +1262,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         with st.container(border=True):
             st.markdown('<div class="bi-panel-title">Feed Share</div>', unsafe_allow_html=True)
             st.plotly_chart(
-                _hbar_chart(top_srcs, "Items", "#C084FC", ref_val=max(1, top_srcs[0][1] * 0.7)),
+                _hbar_chart(top_srcs, "Items", "#4ADE80", ref_val=max(1, top_srcs[0][1] * 0.7)),
                 use_container_width=True,
                 config={"displayModeBar": False},
             )
