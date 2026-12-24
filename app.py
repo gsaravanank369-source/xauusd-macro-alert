@@ -1,6 +1,6 @@
 """Streamlit entrypoint for XAUUSD Macro Alert.
 
-Copies app_base.py into a cache-keyed working directory, runs patch_scoring.py
+Copies simple_table_desk.py into a cache-keyed working directory, runs patch_scoring.py
 idempotently, validates syntax, and executes the resulting app.
 """
 from __future__ import annotations
