@@ -1,7 +1,6 @@
-streamlit>=1.40.0
-pandas>=2.0.0
+streamlit==1.69.0
+pandas==3.1.2
 plotly>=5.18.0
 pytz>=2024.1
 requests>=2.31.0
-yfinance>=0.2.40
-
+yfinance==1.9.0
