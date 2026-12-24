@@ -336,13 +336,14 @@ def guarded(key, fetch, min_gap=MIN_GAP):
             return entry["data"]
         entry["tried"] = now
 
-    try:
+        try:
         data = fetch()
         if data is None or len(data) == 0:
             raise ValueError("empty response")
         with lock:
             entry.update(data=data, fails=0, until=0.0, last_err="")
     except Exception as exc:
+        print(f"FEED ERROR {key}: {exc!r}", flush=True)
         with lock:
             entry["fails"] += 1
             wait = min(3600, 300 * (2 ** min(entry["fails"] - 1, 4)))
