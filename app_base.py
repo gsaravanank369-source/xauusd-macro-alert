@@ -120,6 +120,15 @@ GOLD_FX_PATTERN = re.compile(
     re.I,
 )
 
+GOLD_UP_RE = re.compile(
+    r"\b(?:gold|xau(?:usd)?|bullion)\b[^.]{0,45}\b(?:ticks?\s+higher|rises?|ris(?:ing|en)|gains?|climbs?|jumps?|surges?|advances?|rebounds?|holds?\s+gains?)\b",
+    re.I,
+)
+GOLD_DOWN_RE = re.compile(
+    r"\b(?:gold|xau(?:usd)?|bullion)\b[^.]{0,45}\b(?:drops?|falls?|fall(?:ing|en)|slides?|slid|sinks?|sank|plunges?|retreats?|tumbles?|loses?)\b",
+    re.I,
+)
+
 TAG_EXPLAINER = {
     "RATE/FED": "Fed / rates & yields",
     "OIL/ENERGY": "Oil / energy inflation risk",
@@ -598,6 +607,13 @@ def _news_impact(title: str, stamp: pd.Timestamp, now_myt: pd.Timestamp):
     if DEESCALATION_RE.search(title):
         bear_hits += 1
 
+    gold_up = bool(GOLD_UP_RE.search(title))
+    gold_down = bool(GOLD_DOWN_RE.search(title))
+    if gold_up and not gold_down:
+        bull_hits += 2
+    elif gold_down and not gold_up:
+        bear_hits += 2
+
     if len(hits) >= 2 or (is_today and len(hits) >= 1):
         level, color, bg = "HIGH", DOWN, "rgba(239,68,68,.2)"
     elif hits or _headline_tag(title) in ("RATE/FED", "OIL/ENERGY", "GEO"):
@@ -734,6 +750,7 @@ def _build_today_conclusion(
     o_pct = pct(oil, oil_prev)
     v_pct = pct(vix, vix_prev)
 
+    # DXY (daily, up to +/-2.0)
     if d_pct is not None:
         if d_pct <= -0.35:
             score += 2.0
@@ -754,6 +771,7 @@ def _build_today_conclusion(
         else:
             factors.append((f"DXY {d_pct:+.2f}% · 0.0", MUTE))
 
+    # US 10Y (daily, up to +/-2.0)
     if y_diff is not None:
         if y_diff <= -0.05:
             score += 2.0
@@ -774,6 +792,7 @@ def _build_today_conclusion(
         else:
             factors.append((f"10Y {y_diff:+.3f}% · 0.0", MUTE))
 
+    # VIX (daily)
     if vix is not None:
         regime, r_col = _vix_regime(vix)
         if vix >= 30:
@@ -791,18 +810,24 @@ def _build_today_conclusion(
         else:
             factors.append((f"VIX {vix:.1f} {regime} · 0.0", r_col))
 
+    # Oil (daily)
     if o_pct is not None:
         if abs(o_pct) >= 1.5:
-            score += 0.5 if o_pct > 0 else 0.0
-            tag_w = "+0.5" if o_pct > 0 else "0.0"
-            factors.append((f"Oil {o_pct:+.2f}% · {tag_w}", GOLD))
+            delta = 0.5 if o_pct > 0 else 0.0
+            score += delta
+            factors.append((f"Oil {o_pct:+.2f}% · +{delta:.1f}", GOLD))
             reasons.append(f"oil moved {o_pct:+.2f}% today, affecting inflation/geopolitical risk")
         else:
             factors.append((f"Oil {o_pct:+.2f}% · 0.0", CYAN))
 
+    # Today's RSS balance (dampened so small samples cannot force an extreme call alone)
     today_row = next((r for r in daily_rows if r["date_key"] == now_myt.date()), None)
     if today_row:
-        w = 2.0 if today_row["high"] >= 2 else 1.5
+        net_news = today_row["bull"] - today_row["bear"]
+        if today_row["total"] < 3 and abs(net_news) < 2:
+            w = 0.5
+        else:
+            w = 1.5 if today_row["high"] >= 2 else 1.0
         if today_row["verdict"] in ("TAILWIND", "BULLISH", "STRONG BULLISH"):
             score += w
             factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · +{w:.1f}", UP))
@@ -817,6 +842,15 @@ def _build_today_conclusion(
                 reasons.append(f"{today_row['high']} high-impact {today_row['dom_tag']} news item(s) keep the day two-way")
     else:
         factors.append(("News · None today", MUTE))
+
+    # Modest daily gold price-action confirmation
+    divergence_note = ""
+    if g_pct is not None and abs(g_pct) >= 0.75:
+        g_delta = 0.5 if g_pct > 0 else -0.5
+        score += g_delta
+        factors.append((f"Gold {g_pct:+.2f}% · {g_delta:+.1f}", UP if g_delta > 0 else DOWN))
+        if (score > 0 and g_pct < 0) or (score < 0 and g_pct > 0):
+            divergence_note = " Note: price action diverges from macro/news score—watch for whipsaws."
 
     if score >= 4.0:
         verdict, v_col, v_bg = "STRONG BULLISH", UP, "rgba(34,197,94,.24)"
@@ -836,7 +870,7 @@ def _build_today_conclusion(
 
     gold_txt = f"Gold daily move is {g_pct:+.2f}%." if g_pct is not None else "Daily gold price proxy unavailable."
     reason_txt = "; ".join(reasons) if reasons else "daily macro drivers and news flow are mostly flat"
-    summary = f"{headline} {gold_txt} Why: {reason_txt}. (Daily score: {score:+.1f} / {max_score:.0f})"
+    summary = f"{headline} {gold_txt} Why: {reason_txt}.{divergence_note} (Daily score: {score:+.1f} / {max_score:.0f})"
     return verdict, v_col, v_bg, summary, factors
 
 
@@ -859,11 +893,11 @@ def _fmt_pct(last, prev):
 
 def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix, vix_prev):
     vals = [
-        max(0.05, abs((gold / gold_prev - 1) * 100)) if (gold and gold_prev) else 1.0,
-        max(0.05, abs((dxy / dxy_prev - 1) * 100)) if (dxy and dxy_prev) else 1.0,
-        max(0.05, abs(tn - tn_prev)) if (tn is not None and tn_prev is not None) else 1.0,
-        max(0.05, abs((oil / oil_prev - 1) * 100)) if (oil and oil_prev) else 1.0,
-        max(0.05, abs((vix / vix_prev - 1) * 100)) if (vix and vix_prev) else 1.0,
+        max(0.05, abs((gold / gold_prev - 1) * 100) / 1.0) if (gold and gold_prev) else 1.0,
+        max(0.05, abs((dxy / dxy_prev - 1) * 100) / 0.5) if (dxy and dxy_prev) else 1.0,
+        max(0.05, abs(tn - tn_prev) / 0.08) if (tn is not None and tn_prev is not None) else 1.0,
+        max(0.05, abs((oil / oil_prev - 1) * 100) / 2.0) if (oil and oil_prev) else 1.0,
+        max(0.05, abs((vix / vix_prev - 1) * 100) / 5.0) if (vix and vix_prev) else 1.0,
     ]
     fig = go.Figure(
         go.Pie(
@@ -875,7 +909,7 @@ def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix
             textinfo="text",
             textposition="inside",
             textfont=dict(color="#F5F3FF", size=11, family="IBM Plex Mono"),
-            hovertemplate="%{label}: %{percent} (%{value:.3f})<extra></extra>",
+            hovertemplate="%{label}: %{percent} (norm %{value:.2f})<extra></extra>",
         )
     )
     fig.update_layout(
@@ -885,7 +919,7 @@ def _donut_chart(gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix
         height=195,
         showlegend=True,
         legend=dict(orientation="h", y=-0.16, x=0.5, xanchor="center", font=dict(color="#CBD5E1", size=10)),
-        annotations=[dict(text="Macro Mix", x=0.5, y=0.5, font=dict(size=12, color="#CBD5E1"), showarrow=False)],
+        annotations=[dict(text="Move Share", x=0.5, y=0.5, font=dict(size=12, color="#CBD5E1"), showarrow=False)],
     )
     return fig
 
@@ -1128,7 +1162,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             key="topic_filter",
         )
     with t_r:
-        if st.button("↻ Sync", use_container_width=True):
+        if st.button("↻ Sync", width="stretch"):
             _reset_guards_and_caches()
             st.rerun()
 
@@ -1232,7 +1266,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             st.markdown('<div class="bi-panel-title">Macro Volatility Mix</div>', unsafe_allow_html=True)
             st.plotly_chart(
                 _donut_chart(gold, gold_prev, dxy_last, dxy_prev, tn_last, tn_prev, oil_last, oil_prev, vix_last, vix_prev),
-                use_container_width=True,
+                width="stretch",
                 config={"displayModeBar": False},
             )
     with top_r:
@@ -1251,7 +1285,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
                     )
             st.plotly_chart(
                 _lollipop_trend(gold_5m, trend_mode or "D"),
-                use_container_width=True,
+                width="stretch",
                 config={"displayModeBar": False},
             )
 
@@ -1309,7 +1343,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     with d_r:
         with st.container(border=True):
             st.markdown('<div class="bi-panel-title">Daily News Balance (MYT)</div>', unsafe_allow_html=True)
-            st.plotly_chart(_daily_sentiment_chart(daily_rows), use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(_daily_sentiment_chart(daily_rows), width="stretch", config={"displayModeBar": False})
 
     snapshot = guard_snapshot()
     degraded = [row for row in snapshot if row[1] not in ("ok", "idle")]
@@ -1354,7 +1388,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             st.markdown('<div class="bi-panel-title">Macro Tag Volume</div>', unsafe_allow_html=True)
             st.plotly_chart(
                 _hbar_chart(top_tags, "Headlines", "#22C55E", ref_val=max(1, top_tags[0][1] * 0.7)),
-                use_container_width=True,
+                width="stretch",
                 config={"displayModeBar": False},
             )
     with b_c:
@@ -1362,7 +1396,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
             st.markdown('<div class="bi-panel-title">Feed Share</div>', unsafe_allow_html=True)
             st.plotly_chart(
                 _hbar_chart(top_srcs, "Items", "#4ADE80", ref_val=max(1, top_srcs[0][1] * 0.7)),
-                use_container_width=True,
+                width="stretch",
                 config={"displayModeBar": False},
             )
     with b_r:
@@ -1420,4 +1454,5 @@ def main():
     live_dashboard()
 
 
-main()
+if __name__ == "__main__":
+    main()
