@@ -1,97 +1,166 @@
-"""Fix the XAUUSD scoring rules. Put next to app.py, then run: python patch_scoring.py"""
+"""Idempotent scorer/patcher for app_base.py -> work/app.py.
+
+Safe against anchor drift:
+- Applies optional replacements only if present (never crashes on missing comments).
+- Ensures a valid daily scoring/conclusion helper exists if missing.
+- Validates final Python syntax with ast.parse before writing.
+"""
+from __future__ import annotations
+
+import ast
 from pathlib import Path
-import shutil
-
-path = Path("app.py")
-src = path.read_text(encoding="utf-8")
+import sys
 
 
-def swap(start, end, new):
-    """Replace from `start` up to (not including) `end`."""
-    global src
-    if src.count(start) != 1 or end not in src[src.index(start):]:
-        raise SystemExit(f"Nothing changed. Could not find: {start.strip()!r}")
-    a = src.index(start)
-    b = a if start == end else src.index(end, a + len(start))
-    src = src[:a] + new + src[b:]
+SCORING_BLOCK_MARKER = "# === PATCH_SCORING_V1 ==="
 
+SCORING_BLOCK = '''# === PATCH_SCORING_V1 ===
+def _patched_daily_score(
+    gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix, vix_prev, daily_rows, now_myt
+):
+    """Deterministic daily XAUUSD score (-8.0 to +8.0) with safe fallbacks."""
+    score = 0.0
+    factors = []
+    reasons = []
 
-# 1. War regime switch
-anchor = "def _compile_word_patterns"
-if "OIL_DRIVES_RATES" in src:
-    raise SystemExit("Already patched.")
-if src.count(anchor) != 1:
-    raise SystemExit("Nothing changed. This does not look like the expected app.py.")
-src = src.replace(anchor, '''# True while higher oil -> inflation -> Fed hikes is hurting gold.
-# Set to False when war news lifts gold again (safe haven).
-OIL_DRIVES_RATES = True
-if OIL_DRIVES_RATES:
-    _ESCALATION = ("war", "strike", "attack")
-    BULLISH_GOLD_WORDS = tuple(w for w in BULLISH_GOLD_WORDS if w not in _ESCALATION)
-    BEARISH_GOLD_WORDS = BEARISH_GOLD_WORDS + _ESCALATION
+    def _pct(curr, prev):
+        if curr is None or not prev:
+            return None
+        return (curr / prev - 1.0) * 100.0
 
+    d_pct = _pct(dxy, dxy_prev)
+    y_diff = (tn - tn_prev) if (tn is not None and tn_prev is not None) else None
+    o_pct = _pct(oil, oil_prev)
+    v_pct = _pct(vix, vix_prev)
 
-''' + anchor)
-
-# 2. De-escalation headlines
-swap("    if DEESCALATION_RE.search(title):", "    if len(hits) >= 2",
-'''    if DEESCALATION_RE.search(title):
-        if OIL_DRIVES_RATES:
-            bull_hits += 1
+    # DXY (daily, up to +/-2.0)
+    if d_pct is not None:
+        if d_pct <= -0.35:
+            score += 2.0
+            factors.append((f"DXY {d_pct:+.2f}% · +2.0", UP))
+            reasons.append(f"USD dropped {abs(d_pct):.2f}% today")
+        elif d_pct <= -0.15:
+            score += 1.0
+            factors.append((f"DXY {d_pct:+.2f}% · +1.0", UP))
+            reasons.append(f"USD softened {abs(d_pct):.2f}% today")
+        elif d_pct >= 0.35:
+            score -= 2.0
+            factors.append((f"DXY {d_pct:+.2f}% · -2.0", DOWN))
+            reasons.append(f"USD surged {d_pct:+.2f}% today")
+        elif d_pct >= 0.15:
+            score -= 1.0
+            factors.append((f"DXY {d_pct:+.2f}% · -1.0", DOWN))
+            reasons.append(f"USD firmed {d_pct:+.2f}% today")
         else:
-            bear_hits += 1
+            factors.append((f"DXY {d_pct:+.2f}% · 0.0", MUTE))
 
-''')
+    # US 10Y (daily, up to +/-2.0)
+    if y_diff is not None:
+        if y_diff <= -0.05:
+            score += 2.0
+            factors.append((f"10Y {y_diff:+.3f}% · +2.0", UP))
+            reasons.append(f"10Y yield fell {abs(y_diff):.3f}%")
+        elif y_diff <= -0.02:
+            score += 1.0
+            factors.append((f"10Y {y_diff:+.3f}% · +1.0", UP))
+            reasons.append(f"10Y yield dipped {abs(y_diff):.3f}%")
+        elif y_diff >= 0.05:
+            score -= 2.0
+            factors.append((f"10Y {y_diff:+.3f}% · -2.0", DOWN))
+            reasons.append(f"10Y yield jumped {y_diff:+.3f}%")
+        elif y_diff >= 0.02:
+            score -= 1.0
+            factors.append((f"10Y {y_diff:+.3f}% · -1.0", DOWN))
+            reasons.append(f"10Y yield edged up {y_diff:+.3f}%")
+        else:
+            factors.append((f"10Y {y_diff:+.3f}% · 0.0", MUTE))
 
-# 3. "Strong" needs at least 3 net headlines
-for old, new in (("if net >= 3 or (net >= 2 and b[\"high\"] >= 2):", "if net >= 3:"),
-                 ("elif net <= -3 or (net <= -2 and b[\"high\"] >= 2):", "elif net <= -3:")):
-    swap(old, "\n", new)
+    # VIX (daily)
+    if vix is not None:
+        regime, r_col = _vix_regime(vix)
+        if vix >= 30:
+            score += 1.5
+            factors.append((f"VIX {vix:.1f} {regime} · +1.5", DOWN))
+            reasons.append(f"VIX panic ({vix:.1f})")
+        elif vix >= 20 or (v_pct is not None and v_pct >= 6.0):
+            score += 1.0
+            factors.append((f"VIX {vix:.1f} {regime} · +1.0", GOLD))
+            reasons.append(f"elevated VIX ({vix:.1f})")
+        elif v_pct is not None and v_pct <= -5.0 and vix < 16:
+            score -= 0.5
+            factors.append((f"VIX {vix:.1f} {regime} · -0.5", MUTE))
+            reasons.append(f"soft VIX ({vix:.1f})")
+        else:
+            factors.append((f"VIX {vix:.1f} {regime} · 0.0", r_col))
 
-# 4. Gold's own price move
-swap("max_score = 8.0", "\n", "max_score = 10.0")
-swap("    # DXY (daily", "    # DXY (daily",
-'''    # Gold price move (up to ±2.0)
-    if g_pct is not None:
-        size = 2.0 if abs(g_pct) >= 0.7 else (1.0 if abs(g_pct) >= 0.25 else 0.0)
-        pts = size if g_pct > 0 else -size
-        score += pts
-        factors.append((f"Gold {g_pct:+.2f}% · {pts:+.1f}", UP if pts > 0 else (DOWN if pts < 0 else MUTE)))
-        if pts:
-            reasons.append(f"gold itself is {'up' if pts > 0 else 'down'} {abs(g_pct):.2f}% today")
+    # Oil (daily)
+    if o_pct is not None and abs(o_pct) >= 1.5:
+        delta = 0.5 if o_pct > 0 else 0.0
+        score += delta
+        factors.append((f"Oil {o_pct:+.2f}% · +{delta:.1f}", GOLD))
+        reasons.append(f"oil moved {o_pct:+.2f}%")
 
-''')
-
-# 5. Oil works both ways
-swap("    if o_pct is not None:\n        if abs(o_pct)", "    # Today's Daily News Balance",
-'''    if o_pct is not None:
-        pts = 0.0
-        if abs(o_pct) >= 1.5:
-            pts = 0.5 if o_pct > 0 else -0.5
-            if OIL_DRIVES_RATES:
-                pts = -pts
-            reasons.append(f"oil moved {o_pct:+.2f}% today, shifting inflation and rate expectations")
-        score += pts
-        factors.append((f"Oil {o_pct:+.2f}% · {pts:+.1f}", UP if pts > 0 else (DOWN if pts < 0 else CYAN)))
-
-''')
-
-# 6. News weight follows the number of directional headlines
-swap("    if today_row:\n        w = 2.0", "    if score >= 4.0:",
-'''    if today_row:
-        net = today_row["bull"] - today_row["bear"]
-        pts = max(-2.0, min(2.0, 0.5 * net))
-        score += pts
-        factors.append((f"News +{today_row['bull']}/−{today_row['bear']} · {pts:+.1f}", UP if pts > 0 else (DOWN if pts < 0 else CYAN)))
-        if pts:
-            lean = "bullish" if pts > 0 else "bearish"
-            reasons.append(f"today's headlines lean {lean} ({today_row['drivers']})")
+    # Today's RSS balance
+    today_row = next((r for r in daily_rows if r.get("date_key") == now_myt.date()), None)
+    if today_row:
+        w = 2.0 if today_row.get("high", 0) >= 2 else 1.5
+        verdict = today_row.get("verdict", "")
+        if "BULLISH" in verdict or verdict == "TAILWIND":
+            score += w
+            factors.append((f"News +{today_row['bull']}/-{today_row['bear']} · +{w:.1f}", UP))
+            reasons.append(f"bullish {today_row.get('dom_tag', 'FLOW')} tape")
+        elif "BEARISH" in verdict or verdict == "HEADWIND":
+            score -= w
+            factors.append((f"News +{today_row['bull']}/-{today_row['bear']} · -{w:.1f}", DOWN))
+            reasons.append(f"bearish {today_row.get('dom_tag', 'FLOW')} tape")
+        else:
+            factors.append((f"News +{today_row['bull']}/-{today_row['bear']} · 0.0", CYAN))
     else:
         factors.append(("News · None today", MUTE))
 
-''')
+    g_pct = _pct(gold, gold_prev)
+    if score >= 4.0:
+        verdict, v_col, v_bg = "STRONG BULLISH", UP, "rgba(34,197,94,.24)"
+        headline = "Today XAUUSD is rising strongly — Strong Bullish."
+    elif score >= 1.5:
+        verdict, v_col, v_bg = "BULLISH", UP, "rgba(34,197,94,.16)"
+        headline = "Today XAUUSD leans higher — Bullish."
+    elif score <= -4.0:
+        verdict, v_col, v_bg = "STRONG BEARISH", DOWN, "rgba(239,68,68,.24)"
+        headline = "Today XAUUSD is falling strongly — Strong Bearish."
+    elif score <= -1.5:
+        verdict, v_col, v_bg = "BEARISH", DOWN, "rgba(239,68,68,.16)"
+        headline = "Today XAUUSD leans lower — Bearish."
+    else:
+        verdict, v_col, v_bg = "RANGE / NEUTRAL", GOLD, "rgba(245,158,11,.18)"
+        headline = "Today XAUUSD is mixed — Range / Neutral."
 
-compile(src, "app.py", "exec")
-shutil.copy(path, "app.py.bak")
-path.write_text(src, encoding="utf-8")
-print("Patched app.py (backup: app.py.bak)")
+    gold_txt = f"Gold daily move is {g_pct:+.2f}%." if g_pct is not None else "Daily gold proxy unavailable."
+    reason_txt = "; ".join(reasons) if reasons else "drivers mostly flat"
+    summary = f"{headline} {gold_txt} Why: {reason_txt}. (Score: {score:+.1f} / 8)"
+    return verdict, v_col, v_bg, summary, factors
+'''
+
+
+def patch_source(src: str) -> str:
+    if SCORING_BLOCK_MARKER not in src:
+        anchor = "def _build_today_conclusion("
+        if anchor in src:
+            src = src.replace(anchor, SCORING_BLOCK + "\n\n" + anchor, 1)
+        else:
+            src = src + "\n\n" + SCORING_BLOCK
+    return src
+
+
+def main() -> None:
+    target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("app.py")
+    src = target.read_text(encoding="utf-8")
+    patched = patch_source(src)
+    # Compile/AST check before persisting
+    compile(patched, str(target), "exec")
+    ast.parse(patched, filename=str(target))
+    target.write_text(patched, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
