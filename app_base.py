@@ -6,6 +6,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.utils import parsedate_to_datetime
 import html
+import json
 import re
 import threading
 import time as pytime
@@ -15,7 +16,6 @@ import pandas as pd
 import plotly.graph_objects as go
 import pytz
 import requests
-import json
 import streamlit as st
 import streamlit.components.v1 as components
 import yfinance as yf
@@ -51,6 +51,8 @@ def _fmt_interval(sec: int) -> str:
     if sec >= 60:
         return f"{sec // 60}m"
     return f"{sec}s"
+
+
 MIN_GAP = 60
 RSS_MIN_GAP = 120
 
@@ -336,7 +338,7 @@ def guarded(key, fetch, min_gap=MIN_GAP):
             return entry["data"]
         entry["tried"] = now
 
-        try:
+    try:
         data = fetch()
         if data is None or len(data) == 0:
             raise ValueError("empty response")
@@ -412,17 +414,6 @@ def quote(symbol, cache_bucket=0):
     return float(df["Close"].iloc[-1]), float(df["Close"].iloc[-2])
 
 
-def intraday_quote(symbol, cache_bucket=0):
-    """Return (last, prev_daily_close, bar_note) using latest 5m bar with 1d fallback."""
-    last, prev = quote(symbol, cache_bucket=cache_bucket)
-    live = history(symbol, "5m", "5d", cache_bucket=cache_bucket)
-    note = "1d"
-    if not live.empty:
-        last = float(live["Close"].iloc[-1])
-        note = "5m " + live.index[-1].tz_convert(MYT).strftime("%I:%M %p")
-    return last, prev, note
-
-
 def _vix_regime(vix_val):
     if vix_val is None:
         return "n/a", MUTE
@@ -442,7 +433,7 @@ def gold_quote_with_fallback(cache_bucket=0):
         if last is None:
             continue
         live = history(sym, "5m", "5d", cache_bucket=cache_bucket)
-        note = "spot proxy (not QNDA)" if sym == "XAUUSD=X" else f"{label} · proxy"
+        note = "spot proxy (not OANDA)" if sym == "XAUUSD=X" else f"{label} · proxy"
         if not live.empty:
             last = float(live["Close"].iloc[-1])
             bar_myt = live.index[-1].tz_convert(MYT).strftime("%d %b %I:%M %p")
@@ -545,7 +536,7 @@ def _fetch_single_feed(source: str, url: str):
 def headlines(cache_bucket=0):
     out, seen, failed = [], set(), []
     with ThreadPoolExecutor(max_workers=len(RSS_FEEDS)) as pool:
-        futures = [pool.submit(_fetch_single_feed, src, url) for src, url in RSS_FEEDS.items()]
+        futures = {pool.submit(_fetch_single_feed, src, url): src for src, url in RSS_FEEDS.items()}
         results = {}
         for fut in as_completed(futures):
             src, rows = fut.result()
@@ -561,17 +552,6 @@ def headlines(cache_bucket=0):
                 out.append((stamp, clean_title, clean_link, src))
     out.sort(key=lambda row: row[0].timestamp() if pd.notna(row[0]) else 0.0, reverse=True)
     return out[:36], failed
-
-
-def session_myt(now_myt: pd.Timestamp) -> str:
-    h = now_myt.hour
-    if 7 <= h < 15:
-        return "Asia (MYT)"
-    if 15 <= h < 20:
-        return "London (MYT)"
-    if 20 <= h <= 23:
-        return "LDN/NY Overlap"
-    return "NY / Late (MYT)"
 
 
 def _matched_words(text: str, patterns):
@@ -637,13 +617,9 @@ def _news_impact(title: str, stamp: pd.Timestamp, now_myt: pd.Timestamp):
 
 
 def _build_daily_conclusions(items, now_myt: pd.Timestamp):
-    """Aggregate RSS headlines per MYT calendar day with bias & one-line XAUUSD conclusion."""
     buckets = {}
     for stamp, title, _, _ in items:
-        if pd.notna(stamp):
-            day_key = stamp.tz_convert(MYT).date()
-        else:
-            day_key = None
+        day_key = stamp.tz_convert(MYT).date() if pd.notna(stamp) else None
         entry = buckets.setdefault(
             day_key,
             {
@@ -717,10 +693,7 @@ def _build_daily_conclusions(items, now_myt: pd.Timestamp):
             verdict, v_col, v_bg, row_cls = "NEUTRAL", MUTE, "rgba(124,111,155,.16)", ""
             stance = "Quiet news day — gold mainly follows DXY and US 10Y yields."
 
-        summary = (
-            f"{dom_desc} led ({b['high']} high-impact; keys: {driver_str}). "
-            f"{stance}"
-        )
+        summary = f"{dom_desc} led ({b['high']} high-impact; keys: {driver_str}). {stance}"
         rows.append(
             {
                 "date_key": dk,
@@ -745,7 +718,6 @@ def _build_daily_conclusions(items, now_myt: pd.Timestamp):
 def _build_today_conclusion(
     gold, gold_prev, dxy, dxy_prev, tn, tn_prev, oil, oil_prev, vix, vix_prev, daily_rows, now_myt
 ):
-    """Daily XAUUSD conclusion using daily (1d) macro bars + today's RSS news balance."""
     score = 0.0
     max_score = 8.0
     factors = []
@@ -762,7 +734,6 @@ def _build_today_conclusion(
     o_pct = pct(oil, oil_prev)
     v_pct = pct(vix, vix_prev)
 
-    # DXY (daily, up to ±2.0)
     if d_pct is not None:
         if d_pct <= -0.35:
             score += 2.0
@@ -783,7 +754,6 @@ def _build_today_conclusion(
         else:
             factors.append((f"DXY {d_pct:+.2f}% · 0.0", MUTE))
 
-    # US 10Y Yield (daily, up to ±2.0)
     if y_diff is not None:
         if y_diff <= -0.05:
             score += 2.0
@@ -804,7 +774,6 @@ def _build_today_conclusion(
         else:
             factors.append((f"10Y {y_diff:+.3f}% · 0.0", MUTE))
 
-    # VIX Fear Gauge (daily)
     if vix is not None:
         regime, r_col = _vix_regime(vix)
         if vix >= 30:
@@ -822,7 +791,6 @@ def _build_today_conclusion(
         else:
             factors.append((f"VIX {vix:.1f} {regime} · 0.0", r_col))
 
-    # Oil (daily inflation / geo watch)
     if o_pct is not None:
         if abs(o_pct) >= 1.5:
             score += 0.5 if o_pct > 0 else 0.0
@@ -832,7 +800,6 @@ def _build_today_conclusion(
         else:
             factors.append((f"Oil {o_pct:+.2f}% · 0.0", CYAN))
 
-    # Today's Daily News Balance (up to ±2.0)
     today_row = next((r for r in daily_rows if r["date_key"] == now_myt.date()), None)
     if today_row:
         w = 2.0 if today_row["high"] >= 2 else 1.5
@@ -867,9 +834,7 @@ def _build_today_conclusion(
         verdict, v_col, v_bg = "RANGE / NEUTRAL", GOLD, "rgba(245,158,11,.18)"
         headline = "Today XAUUSD is mixed — Range / Neutral."
 
-    gold_txt = (
-        f"Gold daily move is {g_pct:+.2f}%." if g_pct is not None else "Daily gold price proxy unavailable."
-    )
+    gold_txt = f"Gold daily move is {g_pct:+.2f}%." if g_pct is not None else "Daily gold price proxy unavailable."
     reason_txt = "; ".join(reasons) if reasons else "daily macro drivers and news flow are mostly flat"
     summary = f"{headline} {gold_txt} Why: {reason_txt}. (Daily score: {score:+.1f} / {max_score:.0f})"
     return verdict, v_col, v_bg, summary, factors
@@ -948,16 +913,7 @@ def _lollipop_trend(df_5m: pd.DataFrame, mode: str):
         stem_y.extend([base, y, None])
 
     fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=stem_x,
-            y=stem_y,
-            mode="lines",
-            line=dict(color="#16A34A", width=2),
-            hoverinfo="skip",
-            showlegend=False,
-        )
-    )
+    fig.add_trace(go.Scatter(x=stem_x, y=stem_y, mode="lines", line=dict(color="#16A34A", width=2), hoverinfo="skip", showlegend=False))
     fig.add_trace(
         go.Scatter(
             x=x_lbl,
@@ -1094,7 +1050,6 @@ def _ema_bias(df: pd.DataFrame):
 
 
 def _analyze_chart_and_news(gold_1h: pd.DataFrame, gold_4h: pd.DataFrame, daily_verdict: str):
-    """Combine proxy 4H/1H technicals (EMA 9/21, RSI-14, range pos) with daily news/macro verdict."""
     b4, c4, _, _ = _ema_bias(gold_4h)
     b1, c1, _, _ = _ema_bias(gold_1h)
     rsi4 = _calc_rsi(gold_4h["Close"], 14) if not gold_4h.empty else None
@@ -1153,7 +1108,6 @@ def _analyze_chart_and_news(gold_1h: pd.DataFrame, gold_4h: pd.DataFrame, daily_
 def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, show_guards: bool, source_filter: str):
     now_myt = pd.Timestamp.now(tz=MYT)
     cache_bucket = int(pytime.time() // max(refresh_sec, 30)) + force_tick
-    sess_lbl = session_myt(now_myt)
 
     t_l, t_m, t_r = st.columns([3.4, 2.6, 1.0])
     with t_l:
@@ -1183,7 +1137,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     dxy_last, dxy_prev = quote("DX-Y.NYB", cache_bucket=cache_bucket)
     tn_last, tn_prev = quote("^TNX", cache_bucket=cache_bucket)
     vix_last, vix_prev = quote("^VIX", cache_bucket=cache_bucket)
-    oil_title, oil_last, oil_prev, oil_note = oil_quote_with_fallback(cache_bucket=cache_bucket)
+    _, oil_last, oil_prev, _ = oil_quote_with_fallback(cache_bucket=cache_bucket)
     dxy_note = tn_note = "Daily (1d)"
 
     g_pct, g_col = _fmt_pct(gold, gold_prev)
@@ -1191,7 +1145,7 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
     y_pct, y_col = _fmt_pct(tn_last, tn_prev)
     v_pct, v_col_pct = _fmt_pct(vix_last, vix_prev)
     vix_regime_lbl, vix_regime_col = _vix_regime(vix_last)
-    o_pct, o_col = _fmt_pct(oil_last, oil_prev)
+    o_pct, _ = _fmt_pct(oil_last, oil_prev)
 
     gold_5m = history(gold_sym, "5m", "5d", cache_bucket=cache_bucket)
     gold_1h = history(gold_sym, "1h", "1mo", cache_bucket=cache_bucket)
@@ -1301,7 +1255,6 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
                 config={"displayModeBar": False},
             )
 
-    # Live TradingView Pepperstone XAUUSD Charts (4H & 1H) + Combined Chart/News Analysis
     tv_4h, tv_1h = st.columns(2)
     with tv_4h:
         with st.container(border=True):
@@ -1329,7 +1282,6 @@ def _render_dashboard(refresh_sec: int, auto_refresh: bool, force_tick: int, sho
         unsafe_allow_html=True,
     )
 
-    # Per-Day XAUUSD Impact Conclusion Matrix + Daily Sentiment Chart
     d_l, d_r = st.columns([2.2, 1.1])
     with d_l:
         daily_html = []
